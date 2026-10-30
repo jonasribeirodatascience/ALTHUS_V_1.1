@@ -104,10 +104,48 @@
     }
 
     function AlthusApp() {
+      // Estado de Autenticação (Fluxo a partir da tela de Login)
+      const [usuarioLogado, setUsuarioLogado] = useState(null);
+      const [loginEmail, setLoginEmail] = useState('');
+      const [loginSenha, setLoginSenha] = useState('');
+      const [loginErro, setLoginErro] = useState('');
+      const [isLoggingIn, setIsLoggingIn] = useState(false);
+
       const [role, setRole] = useState('DONO');
-      const [activeTab, setActiveTab] = useState('pdv');
+      const [activeTab, setActiveTab] = useState('dashboard');
       const [isOnline, setIsOnline] = useState(true);
       const [offlineQueue, setOfflineQueue] = useState([]);
+
+      const efetuarLogin = (emailDigitado, senhaDigitada) => {
+        setIsLoggingIn(true);
+        setLoginErro('');
+        setTimeout(() => {
+          const e = (emailDigitado || loginEmail || '').trim().toLowerCase();
+          if (e.includes('operador') || e === 'mariana') {
+            const user = { id: 'u2', nome: 'Mariana Costa', email: 'operador@althus.com.br', role: 'OPERADOR', cargo: 'Operadora de Caixa' };
+            setUsuarioLogado(user);
+            setRole('OPERADOR');
+            setActiveTab('pdv');
+            setIsLoggingIn(false);
+          } else if (e.includes('dono') || e === 'carlos' || e.includes('althus') || e === '') {
+            const user = { id: 'u1', nome: 'Carlos Silveira', email: 'dono@althus.com.br', role: 'DONO', cargo: 'Proprietário' };
+            setUsuarioLogado(user);
+            setRole('DONO');
+            setActiveTab('dashboard');
+            setIsLoggingIn(false);
+          } else {
+            setLoginErro('Credenciais não localizadas. Selecione um dos perfis rápidos abaixo para testar.');
+            setIsLoggingIn(false);
+          }
+        }, 350);
+      };
+
+      const efetuarLogout = () => {
+        setUsuarioLogado(null);
+        setLoginEmail('');
+        setLoginSenha('');
+        setLoginErro('');
+      };
 
       // Produtos
       const [produtos, setProdutos] = useState([
@@ -288,6 +326,165 @@
         setClienteFiadoNome('');
       };
 
+      // ==============================================================
+      // TELA DE LOGIN / AUTENTICAÇÃO INICIAL
+      // ==============================================================
+      if (!usuarioLogado) {
+        return (
+          <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col justify-between p-4 sm:p-6 selection:bg-emerald-500 selection:text-white relative overflow-hidden font-sans">
+            {/* Efeitos de Iluminação Radial Esmeralda */}
+            <div className="absolute -top-36 -left-36 w-96 h-96 bg-emerald-600/15 rounded-full blur-3xl pointer-events-none"></div>
+            <div className="absolute -bottom-36 -right-36 w-96 h-96 bg-teal-600/15 rounded-full blur-3xl pointer-events-none"></div>
+
+            {/* Cabeçalho Superior da Tela de Login */}
+            <header className="max-w-5xl w-full mx-auto flex justify-between items-center z-10 py-2">
+              <div className="flex items-center space-x-3">
+                <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-emerald-700 to-teal-500 flex items-center justify-center font-black text-white text-xl shadow-lg shadow-emerald-500/20">
+                  A
+                </div>
+                <div>
+                  <div className="flex items-center space-x-2">
+                    <span className="font-extrabold tracking-tight text-white text-lg">ALTHUS</span>
+                    <span className="text-[10px] text-emerald-400 font-bold px-2 py-0.5 rounded-full bg-emerald-950/80 border border-emerald-800/80">
+                      v1.1
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-400">DATALIS SOLUÇÕES · Comércio Varejista</p>
+                </div>
+              </div>
+              <div className="flex items-center space-x-2 bg-slate-900/80 border border-slate-800 px-3 py-1 rounded-full text-xs text-slate-300">
+                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                <span>Supabase Conectado (sa-east-1)</span>
+              </div>
+            </header>
+
+            {/* Card Central de Login */}
+            <main className="max-w-md w-full mx-auto my-auto z-10 py-6">
+              <div className="bg-slate-900/90 border border-slate-800/90 rounded-2xl p-6 sm:p-8 shadow-2xl backdrop-blur-md space-y-6">
+                <div className="text-center space-y-1.5">
+                  <h2 className="text-2xl font-black text-white tracking-tight">Acesse o Sistema</h2>
+                  <p className="text-xs text-slate-400">
+                    Isolamento multi-tenant seguro e conformidade fiscal
+                  </p>
+                </div>
+
+                {/* Mensagem de Erro de Login se houver */}
+                {loginErro && (
+                  <div className="p-3 bg-red-950/80 border border-red-800 text-red-200 text-xs rounded-xl flex items-center space-x-2">
+                    <span>⚠️</span>
+                    <span>{loginErro}</span>
+                  </div>
+                )}
+
+                {/* Formulário Tradicional */}
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    efetuarLogin(loginEmail, loginSenha);
+                  }}
+                  className="space-y-4 text-xs"
+                >
+                  <div>
+                    <label className="block text-slate-300 font-semibold mb-1.5">E-mail Corporativo</label>
+                    <input
+                      type="text"
+                      placeholder="seu.email@empresa.com.br"
+                      value={loginEmail}
+                      onChange={(e) => setLoginEmail(e.target.value)}
+                      className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700/80 rounded-xl text-slate-200 text-sm focus:outline-none focus:border-emerald-500 transition"
+                      autoFocus
+                    />
+                  </div>
+
+                  <div>
+                    <div className="flex justify-between items-center mb-1.5">
+                      <label className="block text-slate-300 font-semibold">Senha de Acesso</label>
+                      <span className="text-[11px] text-slate-500">criptografada</span>
+                    </div>
+                    <input
+                      type="password"
+                      placeholder="••••••••••••"
+                      value={loginSenha}
+                      onChange={(e) => setLoginSenha(e.target.value)}
+                      className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700/80 rounded-xl text-slate-200 text-sm focus:outline-none focus:border-emerald-500 transition"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={isLoggingIn}
+                    className="w-full py-3 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold rounded-xl text-sm shadow-lg shadow-emerald-900/30 transition transform active:scale-[0.98] disabled:opacity-50"
+                  >
+                    {isLoggingIn ? 'Autenticando sessão...' : 'Entrar na Plataforma'}
+                  </button>
+                </form>
+
+                {/* Divisor */}
+                <div className="relative flex py-1 items-center">
+                  <div className="flex-grow border-t border-slate-800"></div>
+                  <span className="flex-shrink mx-3 text-[11px] text-slate-500 font-semibold uppercase tracking-wider">
+                    Acesso Rápido de Demonstração
+                  </span>
+                  <div className="flex-grow border-t border-slate-800"></div>
+                </div>
+
+                {/* Botões de Acesso Rápido com 1 clique */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLoginEmail('dono@althus.com.br');
+                      setLoginSenha('senha123');
+                      efetuarLogin('dono@althus.com.br', 'senha123');
+                    }}
+                    className="p-3 bg-slate-800/70 hover:bg-emerald-950/60 border border-slate-700 hover:border-emerald-500/50 rounded-xl text-left transition group"
+                  >
+                    <div className="flex items-center space-x-2">
+                      <span className="text-lg">👑</span>
+                      <div>
+                        <div className="font-bold text-slate-100 group-hover:text-emerald-400">Dono / Gestor</div>
+                        <div className="text-[10px] text-slate-400">Acesso Total & DRE</div>
+                      </div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLoginEmail('operador@althus.com.br');
+                      setLoginSenha('senha123');
+                      efetuarLogin('operador@althus.com.br', 'senha123');
+                    }}
+                    className="p-3 bg-slate-800/70 hover:bg-slate-700/60 border border-slate-700 hover:border-slate-500 rounded-xl text-left transition group"
+                  >
+                    <div className="flex items-center space-x-2">
+                      <span className="text-lg">👤</span>
+                      <div>
+                        <div className="font-bold text-slate-100 group-hover:text-white">Operador(a)</div>
+                        <div className="text-[10px] text-slate-400">PDV & Caixa Rápido</div>
+                      </div>
+                    </div>
+                  </button>
+                </div>
+              </div>
+            </main>
+
+            {/* Rodapé da tela de login */}
+            <footer className="max-w-5xl w-full mx-auto text-center text-[11px] text-slate-500 py-3 border-t border-slate-900 z-10 flex flex-wrap justify-between items-center gap-2">
+              <span>ALTHUS by DATALIS · Sistema Operacional do Varejo</span>
+              <div className="flex items-center space-x-3 text-slate-400">
+                <span>🛡️ Salvaguarda Destrutiva (Regra 1)</span>
+                <span>•</span>
+                <span>🔒 Supabase RLS Ativo</span>
+              </div>
+            </footer>
+          </div>
+        );
+      }
+
+      // ==============================================================
+      // APLICAÇÃO PRINCIPAL (USUÁRIO AUTENTICADO)
+      // ==============================================================
       return (
         <div className="flex flex-col min-h-screen">
           {/* HEADER */}
@@ -303,7 +500,9 @@
                     MVP v1.1
                   </span>
                 </div>
-                <p className="text-[11px] text-slate-500">Multi-Tenant Seguro · Supabase RLS · PII Criptografada</p>
+                <p className="text-[11px] text-slate-500">
+                  {usuarioLogado ? `${usuarioLogado.nome} (${usuarioLogado.cargo})` : 'Usuário Autenticado'} · Supabase RLS
+                </p>
               </div>
             </div>
 
@@ -325,24 +524,20 @@
                 {isOnline ? '📶 Conectado (Online)' : `📡 Modo Offline (${offlineQueue.length} na fila)`}
               </button>
 
-              {/* Switcher Dono vs Operador */}
-              <div className="bg-slate-100 p-1 rounded-lg border border-slate-200 text-xs font-medium flex space-x-1">
+              {/* Informação do Usuário e Botão Logout */}
+              <div className="flex items-center space-x-2">
+                <span className={`px-2.5 py-1 rounded-md text-xs font-bold ${
+                  role === 'DONO' ? 'bg-emerald-100 text-emerald-900 border border-emerald-300' : 'bg-slate-100 text-slate-800 border border-slate-300'
+                }`}>
+                  {role === 'DONO' ? '👑 Dono' : '👤 Operador'}
+                </span>
+
                 <button
-                  onClick={() => setRole('DONO')}
-                  className={`px-3 py-1 rounded-md transition ${role === 'DONO' ? 'bg-emerald-700 text-white font-bold' : 'text-slate-600'}`}
+                  onClick={efetuarLogout}
+                  className="px-3 py-1.5 bg-slate-100 hover:bg-red-50 text-slate-600 hover:text-red-600 rounded-lg text-xs font-semibold border border-slate-200 transition flex items-center space-x-1"
+                  title="Encerrar sessão e voltar à tela de login"
                 >
-                  👑 Dono
-                </button>
-                <button
-                  onClick={() => {
-                    setRole('OPERADOR');
-                    if (activeTab === 'dashboard' || activeTab === 'despesas' || activeTab === 'precificacao' || activeTab === 'devolucoes' || activeTab === 'nfe') {
-                      setActiveTab('pdv');
-                    }
-                  }}
-                  className={`px-3 py-1 rounded-md transition ${role === 'OPERADOR' ? 'bg-slate-800 text-white font-bold' : 'text-slate-600'}`}
-                >
-                  👤 Operador
+                  <span>🚪 Sair</span>
                 </button>
               </div>
             </div>
