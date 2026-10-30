@@ -342,51 +342,84 @@ ALTER TABLE vendas ENABLE ROW LEVEL SECURITY;
 ALTER TABLE itens_venda ENABLE ROW LEVEL SECURITY;
 ALTER TABLE auditoria_logs ENABLE ROW LEVEL SECURITY;
 
--- Políticas de RLS padrão por sessão do Postgres
+-- ------------------------------------------------------------------------------
+-- 13. FUNÇÃO HELPER DE TENANT IDENTIFICATION (Supabase JWT + Session Pooler)
+-- Conformidade com skill supabase-postgres-best-practices (security- category):
+-- Uso de STABLE e subquery para garantir que o query planner faça InitPlan (1 execução por query)
+-- ------------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION get_current_empresa_id()
+RETURNS UUID STABLE AS $$
+BEGIN
+    RETURN COALESCE(
+        NULLIF(current_setting('request.jwt.claims', true)::jsonb->>'empresa_id', '')::uuid,
+        NULLIF(current_setting('request.jwt.claim.empresa_id', true), '')::uuid,
+        NULLIF(current_setting('app.current_empresa_id', true), '')::uuid
+    );
+EXCEPTION WHEN OTHERS THEN
+    RETURN NULLIF(current_setting('app.current_empresa_id', true), '')::uuid;
+END;
+$$ LANGUAGE plpgsql;
+
+-- ------------------------------------------------------------------------------
+-- 14. ROW-LEVEL SECURITY (RLS) PARA ISOLAMENTO MULTI-TENANT (100% DAS TABELAS)
+-- ------------------------------------------------------------------------------
+ALTER TABLE empresas ENABLE ROW LEVEL SECURITY;
+ALTER TABLE usuarios ENABLE ROW LEVEL SECURITY;
+ALTER TABLE produtos ENABLE ROW LEVEL SECURITY;
+ALTER TABLE produto_variacoes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE movimentos_estoque ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clientes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE despesas ENABLE ROW LEVEL SECURITY;
+ALTER TABLE despesas_recorrentes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE vendas ENABLE ROW LEVEL SECURITY;
+ALTER TABLE itens_venda ENABLE ROW LEVEL SECURITY;
+ALTER TABLE auditoria_logs ENABLE ROW LEVEL SECURITY;
+
+-- Políticas com (SELECT get_current_empresa_id()) para execução única (InitPlan)
 DROP POLICY IF EXISTS tenant_isolation_empresas ON empresas;
 CREATE POLICY tenant_isolation_empresas ON empresas
     FOR ALL
-    USING (id = NULLIF(current_setting('app.current_empresa_id', true), '')::uuid);
+    USING (id = (SELECT get_current_empresa_id()));
 
 DROP POLICY IF EXISTS tenant_isolation_usuarios ON usuarios;
 CREATE POLICY tenant_isolation_usuarios ON usuarios
     FOR ALL
-    USING (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::uuid);
+    USING (empresa_id = (SELECT get_current_empresa_id()));
 
 DROP POLICY IF EXISTS tenant_isolation_produtos ON produtos;
 CREATE POLICY tenant_isolation_produtos ON produtos
     FOR ALL
-    USING (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::uuid);
+    USING (empresa_id = (SELECT get_current_empresa_id()));
 
 DROP POLICY IF EXISTS tenant_isolation_variacoes ON produto_variacoes;
 CREATE POLICY tenant_isolation_variacoes ON produto_variacoes
     FOR ALL
-    USING (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::uuid);
+    USING (empresa_id = (SELECT get_current_empresa_id()));
 
 DROP POLICY IF EXISTS tenant_isolation_mov_estoque ON movimentos_estoque;
 CREATE POLICY tenant_isolation_mov_estoque ON movimentos_estoque
     FOR ALL
-    USING (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::uuid);
+    USING (empresa_id = (SELECT get_current_empresa_id()));
 
 DROP POLICY IF EXISTS tenant_isolation_clientes ON clientes;
 CREATE POLICY tenant_isolation_clientes ON clientes
     FOR ALL
-    USING (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::uuid);
+    USING (empresa_id = (SELECT get_current_empresa_id()));
 
 DROP POLICY IF EXISTS tenant_isolation_despesas ON despesas;
 CREATE POLICY tenant_isolation_despesas ON despesas
     FOR ALL
-    USING (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::uuid);
+    USING (empresa_id = (SELECT get_current_empresa_id()));
 
 DROP POLICY IF EXISTS tenant_isolation_despesas_rec ON despesas_recorrentes;
 CREATE POLICY tenant_isolation_despesas_rec ON despesas_recorrentes
     FOR ALL
-    USING (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::uuid);
+    USING (empresa_id = (SELECT get_current_empresa_id()));
 
 DROP POLICY IF EXISTS tenant_isolation_vendas ON vendas;
 CREATE POLICY tenant_isolation_vendas ON vendas
     FOR ALL
-    USING (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::uuid);
+    USING (empresa_id = (SELECT get_current_empresa_id()));
 
 DROP POLICY IF EXISTS tenant_isolation_itens_venda ON itens_venda;
 CREATE POLICY tenant_isolation_itens_venda ON itens_venda
@@ -395,11 +428,12 @@ CREATE POLICY tenant_isolation_itens_venda ON itens_venda
         EXISTS (
             SELECT 1 FROM vendas v
             WHERE v.id = itens_venda.venda_id
-            AND v.empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::uuid
+            AND v.empresa_id = (SELECT get_current_empresa_id())
         )
     );
 
 DROP POLICY IF EXISTS tenant_isolation_auditoria ON auditoria_logs;
 CREATE POLICY tenant_isolation_auditoria ON auditoria_logs
     FOR ALL
-    USING (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::uuid);
+    USING (empresa_id = (SELECT get_current_empresa_id()));
+

@@ -55,6 +55,7 @@ import {
 } from './modules/import/parser.js';
 
 import { extrairDadosNfeXml } from './modules/nfe/parser.js';
+import { testSupabaseConnection } from './db/supabase.js';
 
 dotenv.config({ path: '../../.env' });
 dotenv.config();
@@ -1245,6 +1246,12 @@ server.get('/api/alertas', { preHandler: [authenticate] }, async (request) => {
     diasDecorridosMes: hoje.getUTCDate(),
     totalDiasMes: 30,
   });
+});
+
+// Endpoint de Diagnóstico de Conexão com o Supabase (Pooler & DB)
+server.get('/api/health/supabase', async (_request, reply) => {
+  const status = await testSupabaseConnection();
+  return reply.status(status.ok ? 200 : 503).send(status);
 });
 
 const PORT = Number(process.env.PORT) || 3333;
