@@ -11,14 +11,14 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
   <!-- Decimal.js — cálculos financeiros sem erro de ponto flutuante (regra integridade-e-validacao) -->
-  <script src="https://unpkg.com/decimal.js@10/decimal.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/decimal.js@10.4.3/decimal.min.js"></script>
   <!-- React & ReactDOM UMD -->
-  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
-  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script crossorigin src="https://cdn.jsdelivr.net/npm/react@18.3.1/umd/react.production.min.js"></script>
+  <script crossorigin src="https://cdn.jsdelivr.net/npm/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
   <!-- Babel Standalone para JSX no browser -->
-  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@babel/standalone@7.24.4/babel.min.js"></script>
   <!-- Lucide Icons -->
-  <script src="https://unpkg.com/lucide@latest"></script>
+  <script src="https://cdn.jsdelivr.net/npm/lucide@latest/dist/umd/lucide.min.js"></script>
 
   <style>
     body { font-family: 'Inter', sans-serif; }
@@ -356,7 +356,7 @@
               </button>
             )}
             <button onClick={() => setActiveTab('pdv')} className={`py-3 px-3 border-b-2 whitespace-nowrap ${activeTab === 'pdv' ? 'border-emerald-700 text-emerald-800' : 'border-transparent text-slate-500'}`}>
-              🛒 PDV Nativo (<60s)
+              🛒 PDV Nativo (&lt; 60s)
             </button>
             <button onClick={() => setActiveTab('produtos')} className={`py-3 px-3 border-b-2 whitespace-nowrap ${activeTab === 'produtos' ? 'border-emerald-700 text-emerald-800' : 'border-transparent text-slate-500'}`}>
               🏷️ Produtos & Grade
