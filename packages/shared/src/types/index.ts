@@ -12,6 +12,8 @@ export interface UsuarioDTO {
   role: UserRole;
   ativo: boolean;
   createdAt: string;
+  deletedAt?: string;
+  isDeleted?: boolean;
 }
 
 export interface EmpresaDTO {
@@ -27,6 +29,8 @@ export interface EmpresaDTO {
   limiteDescontoOperador: number; // Ex: 10% = 10
   retiradaMensalDono?: number;
   createdAt: string;
+  deletedAt?: string;
+  isDeleted?: boolean;
 }
 
 export type UnidadeMedida = 'un' | 'kg';
@@ -46,6 +50,8 @@ export interface ProdutoVariacaoDTO {
   // Valores efetivos (herdados do produto se não preenchidos)
   custoEfetivo?: number;
   precoEfetivo?: number;
+  deletedAt?: string;
+  isDeleted?: boolean;
 }
 
 export interface ProdutoDTO {
@@ -64,6 +70,8 @@ export interface ProdutoDTO {
   variacoes?: ProdutoVariacaoDTO[];
   createdAt: string;
   updatedAt: string;
+  deletedAt?: string;
+  isDeleted?: boolean;
 }
 
 export type TipoDespesa = 'FIXA' | 'VARIAVEL';
@@ -96,6 +104,8 @@ export interface DespesaDTO {
   formaPagamento?: string;
   recorrenteId?: string;
   createdAt: string;
+  deletedAt?: string;
+  isDeleted?: boolean;
 }
 
 export interface DespesaRecorrenteDTO {
@@ -107,6 +117,8 @@ export interface DespesaRecorrenteDTO {
   valor: number;
   diaVencimento: number;
   ativo: boolean;
+  deletedAt?: string;
+  isDeleted?: boolean;
 }
 
 export type FormaPagamento = 'DINHEIRO' | 'PIX' | 'DEBITO' | 'CREDITO' | 'A_PRAZO';
@@ -142,6 +154,8 @@ export interface VendaDTO {
   dataHoraVenda: string;
   motivoCancelamento?: string;
   itens?: ItemVendaDTO[];
+  deletedAt?: string;
+  isDeleted?: boolean;
 }
 
 export interface ClienteDTO {
@@ -163,6 +177,50 @@ export interface ClienteDTO {
   };
   anonimizado: boolean;
   createdAt: string;
+  deletedAt?: string;
+  isDeleted?: boolean;
+}
+
+// -------------------------------------------------------------
+// Tipos de Salvaguarda Contra Exclusão Destrutiva (Regra 1)
+// Protocolo de Verificação em 3 Etapas Consecutivas
+// -------------------------------------------------------------
+export type RecursoDestrutivel = 'PRODUTO' | 'DESPESA' | 'CLIENTE' | 'EMPRESA';
+
+export interface DestructiveActionImpact {
+  recurso: RecursoDestrutivel;
+  recursoId: string;
+  descricaoRecurso: string;
+  impactoDescricao: string;
+  registrosVinculadosImpactados: number;
+  alternativaSugerida: 'SOFT_DELETE' | 'BACKUP';
+}
+
+export interface DestructiveActionChallenge {
+  challengeId: string;
+  etapaAtual: 1 | 2 | 3;
+  proximaEtapa: 2 | 3 | 'CONCLUIDO';
+  impacto: DestructiveActionImpact;
+  fraseConfirmacaoObrigatoria: string;
+  expiraEm: string;
+}
+
+export interface DestructiveActionRequest {
+  challengeId?: string;
+  etapa: 1 | 2 | 3;
+  recurso: RecursoDestrutivel;
+  recursoId: string;
+  fraseDigitada?: string;
+  justificativa?: string;
+  senhaDono?: string;
+  preferirSoftDelete?: boolean;
+}
+
+export interface DestructiveActionResponse {
+  sucesso: boolean;
+  mensagem: string;
+  desafio?: DestructiveActionChallenge;
+  operacaoRealizada?: 'SOFT_DELETE' | 'HARD_DELETE';
 }
 
 // -------------------------------------------------------------

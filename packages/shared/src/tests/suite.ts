@@ -14,6 +14,12 @@ import {
   isValidCPF,
   isValidCNPJ,
   isValidDocument,
+  formatBRL,
+  formatPercent,
+  parseBRL,
+  validarValorReceita,
+  validarValorDespesa,
+  calcularSaldoCaixa,
   ProdutoDTO,
   DespesaDTO,
   VendaDTO,
@@ -340,6 +346,65 @@ if (alertaA5) {
     { esperado: 'mensagem contendo R$ com vírgula decimal', obtido: alertaA5.mensagem }
   );
 }
+
+// ============================================================================
+// 6. TESTES DE INTEGRIDADE FINANCEIRA E FORMATAÇÃO PT-BR (Regra de Dados Financeiros)
+// ============================================================================
+logTeste('\n--- 6. Testes de Integridade Financeira (formatBRL, Decimal.js, Validação) ---');
+
+// Formatação R$ 1.250,00
+const formatado1250 = formatBRL(1250);
+assert(
+  'formatBRL(1250) deve incluir R$, 1.250 e ,00',
+  formatado1250.includes('1.250,00') && formatado1250.includes('R$'),
+  { esperado: 'R$ 1.250,00', obtido: formatado1250 }
+);
+
+// Formatação de zero e valores nulos
+assert('formatBRL(0) deve formatar R$ 0,00', formatBRL(0).includes('0,00'));
+assert('formatBRL(null) deve formatar R$ 0,00', formatBRL(null).includes('0,00'));
+
+// Percentual pt-BR
+assert('formatPercent(15.5) deve retornar 15,5%', formatPercent(15.5) === '15,5%');
+
+// Conversão parseBRL
+const parsed = parseBRL('R$ 1.250,75');
+assert('parseBRL("R$ 1.250,75") deve resultar em 1250.75', parsed.toNumber() === 1250.75);
+
+// Rejeição de receita negativa
+let rejeitouReceitaNegativa = false;
+try {
+  validarValorReceita(-100);
+} catch {
+  rejeitouReceitaNegativa = true;
+}
+assert('Validação de receita rejeita valores negativos', rejeitouReceitaNegativa);
+
+// Rejeição de despesa zero ou negativa
+let rejeitouDespesaNegativa = false;
+try {
+  validarValorDespesa(-50);
+} catch {
+  rejeitouDespesaNegativa = true;
+}
+assert('Validação de despesa rejeita valores negativos', rejeitouDespesaNegativa);
+
+let rejeitouDespesaZero = false;
+try {
+  validarValorDespesa(0);
+} catch {
+  rejeitouDespesaZero = true;
+}
+assert('Validação de despesa rejeita valor zero', rejeitouDespesaZero);
+
+// Cálculo de saldo de caixa sem erro de ponto flutuante
+// 0.1 + 0.2 no JS nativo gera 0.30000000000000004
+const saldoCalculado = calcularSaldoCaixa(100.0, [0.1, 0.2], [50.0]);
+assert(
+  'calcularSaldoCaixa(100, [0.1, 0.2], [50]) calcula exatamente 50.30 sem drift binário',
+  saldoCalculado === 50.30,
+  { esperado: 50.30, obtido: saldoCalculado }
+);
 
 logTeste('\n======================================================');
 const total = resultados.length;

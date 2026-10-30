@@ -25,7 +25,8 @@ import {
   Trash2,
   Copy,
   Download,
-  AlertCircle
+  AlertCircle,
+  Archive,
 } from 'lucide-react';
 
 import {
@@ -41,7 +42,12 @@ import {
   TituloReceberDTO,
   NfeCompraDTO,
   FechamentoCaixaDTO,
+  formatBRL,
+  formatPercent,
+  RecursoDestrutivel,
 } from '@althus/shared';
+
+import { SafeguardModal } from './components/SafeguardModal';
 
 export default function App() {
   // Controle de Perfil (F-02) e Aba Ativa
@@ -53,6 +59,21 @@ export default function App() {
   // Modo de Conexão (F-27: Contingência Offline)
   const [isOnline, setIsOnline] = useState<boolean>(true);
   const [offlineQueue, setOfflineQueue] = useState<any[]>([]);
+
+  // Estado do Modal de Salvaguarda Destrutiva (Regra 1)
+  const [safeguardState, setSafeguardState] = useState<{
+    isOpen: boolean;
+    recurso: RecursoDestrutivel;
+    recursoId: string;
+    nomeRecurso: string;
+    registrosVinculados: number;
+  }>({
+    isOpen: false,
+    recurso: 'PRODUTO',
+    recursoId: '',
+    nomeRecurso: '',
+    registrosVinculados: 0,
+  });
 
   // -------------------------------------------------------------
   // DADOS EM MEMÓRIA
@@ -694,7 +715,7 @@ export default function App() {
                           {p.codigoBarras || 'Sem barcode'}
                         </p>
                         <div className="mt-2 text-lg font-extrabold text-emerald-800 font-mono">
-                          R$ {p.precoVenda.toFixed(2)}
+                          {formatBRL(p.precoVenda)}
                           {p.unidade === 'kg' && <span className="text-xs font-normal text-slate-500"> / kg</span>}
                         </div>
                       </div>
@@ -764,12 +785,12 @@ export default function App() {
                             </div>
                           )}
                           <div className="text-slate-600 font-mono">
-                            {item.quantidade} {item.produto.unidade} × R$ {item.precoUnitario.toFixed(2)}
+                            {item.quantidade} {item.produto.unidade} × {formatBRL(item.precoUnitario)}
                           </div>
                         </div>
                         <div className="text-right">
                           <div className="font-bold font-mono text-slate-900">
-                            R$ {(item.quantidade * item.precoUnitario).toFixed(2)}
+                            {formatBRL(item.quantidade * item.precoUnitario)}
                           </div>
                           <button
                             onClick={() => setCarrinho((prev) => prev.filter((_, i) => i !== idx))}
@@ -841,7 +862,7 @@ export default function App() {
                 <div className="flex justify-between items-baseline pt-2">
                   <span className="text-xs font-semibold text-slate-500 uppercase">Total a Pagar</span>
                   <span className="text-2xl font-black text-emerald-800 font-mono">
-                    R$ {totalFinalPdv.toFixed(2)}
+                    {formatBRL(totalFinalPdv)}
                   </span>
                 </div>
 
@@ -850,7 +871,7 @@ export default function App() {
                   className="w-full py-3 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-sm font-bold shadow-md hover:shadow-lg transition flex items-center justify-center space-x-2"
                 >
                   <CheckCircle className="w-5 h-5" />
-                  <span>Confirmar Venda (< 60s)</span>
+                  <span>Confirmar Venda (&lt; 60s)</span>
                 </button>
               </div>
             </div>
@@ -875,12 +896,12 @@ export default function App() {
                 {comprovanteVenda.itens?.map((it, idx) => (
                   <div key={idx} className="flex justify-between">
                     <span>{it.quantidade}x {it.produtoNome} {it.tamanho ? `(${it.tamanho})` : ''}</span>
-                    <span>R$ {it.valorTotal.toFixed(2)}</span>
+                    <span>{formatBRL(it.valorTotal)}</span>
                   </div>
                 ))}
                 <div className="border-t pt-1 flex justify-between font-bold text-slate-900">
                   <span>TOTAL PAGO ({comprovanteVenda.formaPagamento})</span>
-                  <span>R$ {comprovanteVenda.valorLiquido.toFixed(2)}</span>
+                  <span>{formatBRL(comprovanteVenda.valorLiquido)}</span>
                 </div>
               </div>
 
@@ -973,12 +994,12 @@ export default function App() {
                           <span className="px-2 py-0.5 rounded bg-slate-100 font-semibold">{v.formaPagamento}</span>
                         </td>
                         <td className="py-3 px-4 text-right font-mono font-bold text-slate-900">
-                          R$ {v.valorLiquido.toFixed(2)}
+                          {formatBRL(v.valorLiquido)}
                         </td>
                         <td className="py-3 px-4 text-center">
                           <button
                             onClick={() => {
-                              const texto = `Venda: ${v.id}\nData: ${v.dataHoraVenda}\nItens:\n${v.itens?.map((i) => `- ${i.quantidade}x ${i.produtoNome} - R$ ${i.valorTotal}`).join('\n')}\nTotal: R$ ${v.valorLiquido}`;
+                              const texto = `Venda: ${v.id}\nData: ${v.dataHoraVenda}\nItens:\n${v.itens?.map((i) => `- ${i.quantidade}x ${i.produtoNome} - ${formatBRL(i.valorTotal)}`).join('\n')}\nTotal: ${formatBRL(v.valorLiquido)}`;
                               navigator.clipboard.writeText(texto);
                               alert('Dados da venda copiados para a área de transferência!');
                             }}
@@ -1017,7 +1038,7 @@ export default function App() {
                     <div>
                       <div className="font-bold text-slate-900 text-sm">Venda #{v.id.slice(0, 8)}</div>
                       <div className="text-xs text-slate-500 font-mono">
-                        Data: {new Date(v.dataHoraVenda).toLocaleString()} · Total: R$ {v.valorLiquido.toFixed(2)}
+                        Data: {new Date(v.dataHoraVenda).toLocaleString()} · Total: {formatBRL(v.valorLiquido)}
                       </div>
                       <div className="mt-1 text-xs text-slate-700">
                         {v.itens?.map((i, idx) => (
@@ -1114,7 +1135,7 @@ export default function App() {
                   };
 
                   setFechamentosCaixa((prev) => [novoFechamento, ...prev]);
-                  alert(`Caixa fechado com sucesso!\nEsperado: R$ ${(fundo + 149.90).toFixed(2)}\nContado: R$ ${contado.toFixed(2)}\nDiferença: R$ ${diferenca.toFixed(2)}`);
+                  alert(`Caixa fechado com sucesso!\nEsperado: ${formatBRL(fundo + 149.90)}\nContado: ${formatBRL(contado)}\nDiferença: ${formatBRL(diferenca)}`);
                 }}
                 className="w-full py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-bold transition"
               >
@@ -1196,7 +1217,7 @@ export default function App() {
                         <td className="py-3 px-4 text-slate-600">{t.clienteTelefone || '—'}</td>
                         <td className="py-3 px-4 text-slate-600 font-mono">{t.dataVencimento}</td>
                         <td className="py-3 px-4 text-right font-mono font-bold text-red-700">
-                          R$ {t.saldoRestante.toFixed(2)}
+                          {formatBRL(t.saldoRestante)}
                         </td>
                         <td className="py-3 px-4 text-center">
                           <span className={`px-2 py-0.5 rounded font-semibold ${
@@ -1208,7 +1229,7 @@ export default function App() {
                         <td className="py-3 px-4 text-center">
                           <button
                             onClick={() => {
-                              const valor = prompt(`Valor a receber de ${t.clienteNome} (Saldo: R$ ${t.saldoRestante}):`, t.saldoRestante.toString());
+                              const valor = prompt(`Valor a receber de ${t.clienteNome} (Saldo: ${formatBRL(t.saldoRestante)}):`, t.saldoRestante.toString());
                               if (valor) {
                                 const valNum = parseFloat(valor);
                                 if (valNum > 0 && valNum <= t.saldoRestante) {
@@ -1223,7 +1244,7 @@ export default function App() {
                                         : item
                                     )
                                   );
-                                  alert(`Recebimento de R$ ${valNum.toFixed(2)} registrado com sucesso! Adicionado ao fluxo de caixa de hoje.`);
+                                  alert(`Recebimento de ${formatBRL(valNum)} registrado com sucesso! Adicionado ao fluxo de caixa de hoje.`);
                                 }
                               }
                             }}
@@ -1282,27 +1303,27 @@ export default function App() {
               <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
                 <span className="text-slate-500 text-xs font-semibold uppercase block">Faturamento do Mês</span>
                 <div className="mt-2 text-2xl font-bold text-slate-900">
-                  R$ {relatorioIndicadores.faturamento.valor.toFixed(2)}
+                  {formatBRL(relatorioIndicadores.faturamento.valor)}
                 </div>
                 <p className="text-xs text-slate-500 mt-1">
-                  Ticket Médio: R$ {relatorioIndicadores.ticketMedio.valor.toFixed(2)}
+                  Ticket Médio: {formatBRL(relatorioIndicadores.ticketMedio.valor)}
                 </p>
               </div>
 
               <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
                 <span className="text-slate-500 text-xs font-semibold uppercase block">CMV (Custo Mercadoria)</span>
                 <div className="mt-2 text-2xl font-bold text-slate-900">
-                  R$ {relatorioIndicadores.cmv.valor.toFixed(2)}
+                  {formatBRL(relatorioIndicadores.cmv.valor)}
                 </div>
                 <p className="text-xs text-slate-500 mt-1">
-                  Margem: {relatorioIndicadores.margemBrutaPercentual.valor.toFixed(1)}% (R$ {relatorioIndicadores.lucroBruto.valor.toFixed(2)})
+                  Margem: {formatPercent(relatorioIndicadores.margemBrutaPercentual.valor)} ({formatBRL(relatorioIndicadores.lucroBruto.valor)})
                 </p>
               </div>
 
               <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
                 <span className="text-slate-500 text-xs font-semibold uppercase block">Resultado Gerencial</span>
                 <div className="mt-2 text-2xl font-bold text-emerald-700">
-                  R$ {relatorioIndicadores.resultadoGerencial.valor.toFixed(2)}
+                  {formatBRL(relatorioIndicadores.resultadoGerencial.valor)}
                 </div>
                 <p className="text-xs text-slate-500 mt-1">Antes da retirada do dono</p>
               </div>
@@ -1310,9 +1331,9 @@ export default function App() {
               <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
                 <span className="text-slate-500 text-xs font-semibold uppercase block">Resultado Após Retirada</span>
                 <div className="mt-2 text-2xl font-bold text-emerald-700">
-                  R$ {relatorioIndicadores.resultadoAposRetirada.valor.toFixed(2)}
+                  {formatBRL(relatorioIndicadores.resultadoAposRetirada.valor)}
                 </div>
-                <p className="text-xs text-slate-500 mt-1">Retirada: R$ 3.500,00</p>
+                <p className="text-xs text-slate-500 mt-1">Retirada: {formatBRL(3500)}</p>
               </div>
             </div>
           </div>
@@ -1329,10 +1350,11 @@ export default function App() {
                   <th className="py-3 px-4">Estoque Atual</th>
                   {role === 'DONO' && <th className="py-3 px-4 text-right">Custo Reposição</th>}
                   <th className="py-3 px-4 text-right">Preço de Venda</th>
+                  {role === 'DONO' && <th className="py-3 px-4 text-center">Salvaguarda</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {produtos.map((p) => (
+                {produtos.filter((p) => !p.deletedAt && p.ativo).map((p) => (
                   <tr key={p.id} className="hover:bg-slate-50">
                     <td className="py-3 px-4 font-semibold text-slate-900">{p.nome}</td>
                     <td className="py-3 px-4 text-xs text-slate-600">{p.categoria}</td>
@@ -1341,12 +1363,31 @@ export default function App() {
                     </td>
                     {role === 'DONO' && (
                       <td className="py-3 px-4 text-right font-mono text-slate-700">
-                        R$ {p.custoUnitario.toFixed(2)}
+                        {formatBRL(p.custoUnitario)}
                       </td>
                     )}
                     <td className="py-3 px-4 text-right font-bold text-slate-900 font-mono">
-                      R$ {p.precoVenda.toFixed(2)}
+                      {formatBRL(p.precoVenda)}
                     </td>
+                    {role === 'DONO' && (
+                      <td className="py-3 px-4 text-center">
+                        <button
+                          onClick={() =>
+                            setSafeguardState({
+                              isOpen: true,
+                              recurso: 'PRODUTO',
+                              recursoId: p.id,
+                              nomeRecurso: p.nome,
+                              registrosVinculados: 1,
+                            })
+                          }
+                          className="text-slate-400 hover:text-amber-600 p-1.5 rounded-lg hover:bg-amber-50 transition"
+                          title="Inativar com salvaguarda (Regra 1)"
+                        >
+                          <Archive className="w-4 h-4" />
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -1379,15 +1420,33 @@ export default function App() {
                   <th className="py-3 px-4">Tipo</th>
                   <th className="py-3 px-4">Vencimento</th>
                   <th className="py-3 px-4 text-right">Valor</th>
+                  <th className="py-3 px-4 text-center">Salvaguarda</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {despesas.map((d) => (
+                {despesas.filter((d) => !d.deletedAt).map((d) => (
                   <tr key={d.id}>
                     <td className="py-3 px-4 font-semibold text-slate-900">{d.descricao}</td>
                     <td className="py-3 px-4 text-xs">{d.tipo}</td>
                     <td className="py-3 px-4 text-xs font-mono">{d.dataVencimento}</td>
-                    <td className="py-3 px-4 text-right font-mono font-bold">R$ {d.valor.toFixed(2)}</td>
+                    <td className="py-3 px-4 text-right font-mono font-bold">{formatBRL(d.valor)}</td>
+                    <td className="py-3 px-4 text-center">
+                      <button
+                        onClick={() =>
+                          setSafeguardState({
+                            isOpen: true,
+                            recurso: 'DESPESA',
+                            recursoId: d.id,
+                            nomeRecurso: `${d.descricao} (${formatBRL(d.valor)})`,
+                            registrosVinculados: 0,
+                          })
+                        }
+                        className="text-slate-400 hover:text-amber-600 p-1.5 rounded-lg hover:bg-amber-50 transition"
+                        title="Inativar com salvaguarda (Regra 1)"
+                      >
+                        <Archive className="w-4 h-4" />
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -1404,14 +1463,14 @@ export default function App() {
             </h3>
             <div className="p-4 bg-slate-50 rounded-xl space-y-3">
               <div className="flex justify-between text-sm">
-                <span>Custo: R$ {calcParams.custoUnitario.toFixed(2)}</span>
+                <span>Custo: {formatBRL(calcParams.custoUnitario)}</span>
                 <span>DV: {calcParams.despesasVariaveisPercentual}% | DF: {calcParams.despesasFixasPercentual}% | ML: {calcParams.margemLucroDesejadaPercentual}%</span>
               </div>
               {resultadoPrecificacao.data && (
                 <div className="pt-2 border-t border-slate-200 flex justify-between items-baseline">
                   <span className="font-bold text-slate-700">Preço Sugerido (Terminado em ,90):</span>
                   <span className="text-2xl font-black text-emerald-800 font-mono">
-                    R$ {resultadoPrecificacao.data.precoSugeridoFinal.toFixed(2)}
+                    {formatBRL(resultadoPrecificacao.data.precoSugeridoFinal)}
                   </span>
                 </div>
               )}
@@ -1428,6 +1487,41 @@ export default function App() {
           </div>
         )}
       </main>
+
+      {/* Modal de Salvaguarda Destrutiva (Regra 1) */}
+      <SafeguardModal
+        isOpen={safeguardState.isOpen}
+        onClose={() => setSafeguardState((prev) => ({ ...prev, isOpen: false }))}
+        recurso={safeguardState.recurso}
+        recursoId={safeguardState.recursoId}
+        nomeRecurso={safeguardState.nomeRecurso}
+        registrosVinculados={safeguardState.registrosVinculados}
+        onConfirmSoftDelete={() => {
+          if (safeguardState.recurso === 'PRODUTO') {
+            setProdutos((prev) =>
+              prev.map((p) =>
+                p.id === safeguardState.recursoId ? { ...p, ativo: false, deletedAt: new Date().toISOString() } : p
+              )
+            );
+          } else if (safeguardState.recurso === 'DESPESA') {
+            setDespesas((prev) =>
+              prev.map((d) =>
+                d.id === safeguardState.recursoId ? { ...d, deletedAt: new Date().toISOString() } : d
+              )
+            );
+          }
+          alert(`Item "${safeguardState.nomeRecurso}" arquivado com sucesso (Soft Delete). Histórico preservado.`);
+        }}
+        onConfirmHardDelete={(justificativa) => {
+          if (safeguardState.recurso === 'PRODUTO') {
+            setProdutos((prev) => prev.filter((p) => p.id !== safeguardState.recursoId));
+          } else if (safeguardState.recurso === 'DESPESA') {
+            setDespesas((prev) => prev.filter((d) => d.id !== safeguardState.recursoId));
+          }
+          alert(`Item excluído fisicamente após 3 confirmações consecutivas.\nJustificativa registrada: "${justificativa}"`);
+        }}
+      />
+
 
       <footer className="bg-white border-t border-slate-200 py-3 px-8 text-center text-xs text-slate-500">
         ALTHUS by DATALIS · Gestão Integrada do Comércio Varejista · Ondas 1, 2 e 3 Concluídas

@@ -29,7 +29,12 @@ import {
   FechamentoCaixaDTO,
   DevolucaoDTO,
   TituloReceberDTO,
+  formatBRL,
+  validarValorReceita,
+  validarValorDespesa,
+  DestructiveActionRequest,
 } from '@althus/shared';
+import { z } from 'zod';
 
 import {
   hashPassword,
@@ -37,6 +42,11 @@ import {
   encryptSensitive,
   generateBlindIndex,
 } from './security/crypto.js';
+
+import {
+  criarDesafioExclusao,
+  processarDesafioExclusao,
+} from './security/destructiveGuard.js';
 
 import {
   inspecionarArquivo,
@@ -49,9 +59,22 @@ import { extrairDadosNfeXml } from './modules/nfe/parser.js';
 dotenv.config({ path: '../../.env' });
 dotenv.config();
 
+// Conformidade com Regra seguranca-e-privacidade-de-dados-do-usuario:
+// Redact automático de senhas, documentos, cartões e valores em logs de produção
 const server = Fastify({
   logger: {
     level: process.env.NODE_ENV === 'production' ? 'info' : 'debug',
+    redact: [
+      'req.headers.authorization',
+      '*.senha',
+      '*.senhaHash',
+      '*.password',
+      '*.documento',
+      '*.docCriptografado',
+      '*.cartao',
+      '*.valorTotal',
+      '*.saldoRestante',
+    ],
   },
   bodyLimit: 25 * 1024 * 1024, // 25 MB limite para XMLs e planilhas
 });
@@ -222,16 +245,70 @@ declare module 'fastify' {
 }
 
 // -------------------------------------------------------------
+// SCHEMAS ZOD DE VALIDAÇÃO ESTREITA (Regra 3: Source-Level Security)
+// -------------------------------------------------------------
+const registerSchema = z.object({
+  nome: z.string().min(2, 'Nome deve ter ao menos 2 caracteres'),
+  email: z.string().email('E-mail em formato inválido'),
+  senha: z.string().min(6, 'Senha deve ter no mínimo 6 caracteres'),
+  nomeFantasia: z.string().min(2, 'Nome fantasia obrigatório'),
+  documento: z.string().min(11, 'CPF ou CNPJ obrigatório'),
+  estado: z.string().length(2, 'UF deve ter exatamente 2 caracteres'),
+  tipoNegocio: z.string().optional().default('Comércio Varejista'),
+  razaoSocial: z.string().optional(),
+  regimeTributario: z.string().optional().default('Simples Nacional'),
+  saldoInicialCaixa: z.number().min(0, 'Saldo inicial não pode ser negativo').optional().default(0),
+  diasFuncionamentoMes: z.number().min(1).max(31).optional().default(26),
+  limiteDescontoOperador: z.number().min(0).max(100).optional().default(10),
+  retiradaMensalDono: z.number().min(0).optional(),
+});
+
+const loginSchema = z.object({
+  email: z.string().email('E-mail inválido'),
+  senha: z.string().min(1, 'Senha é obrigatória'),
+});
+
+const challengeRequestSchema = z.object({
+  recurso: z.enum(['PRODUTO', 'DESPESA', 'CLIENTE', 'EMPRESA']),
+  recursoId: z.string().min(1, 'Identificador do recurso obrigatório'),
+});
+
+const verifyRequestSchema = z.object({
+  challengeId: z.string().optional(),
+  etapa: z.union([z.literal(1), z.literal(2), z.literal(3)]),
+  recurso: z.enum(['PRODUTO', 'DESPESA', 'CLIENTE', 'EMPRESA']),
+  recursoId: z.string().min(1),
+  fraseDigitada: z.string().optional(),
+  justificativa: z.string().optional(),
+  senhaDono: z.string().optional(),
+  preferirSoftDelete: z.boolean().optional(),
+});
+
+// -------------------------------------------------------------
 // ROTAS DE AUTENTICAÇÃO (F-01, F-02)
 // -------------------------------------------------------------
 
 server.post('/api/auth/register', async (request, reply) => {
-  const body = request.body as any;
-  const { nome, email, senha, nomeFantasia, documento, estado, tipoNegocio } = body;
-
-  if (!nome || !email || !senha || !nomeFantasia || !documento || !estado) {
-    return reply.status(400).send({ error: 'Preencha todos os campos obrigatórios.' });
+  const parsed = registerSchema.safeParse(request.body);
+  if (!parsed.success) {
+    return reply.status(400).send({ error: parsed.error.issues[0].message });
   }
+
+  const {
+    nome,
+    email,
+    senha,
+    nomeFantasia,
+    documento,
+    estado,
+    tipoNegocio,
+    razaoSocial,
+    regimeTributario,
+    saldoInicialCaixa,
+    diasFuncionamentoMes,
+    limiteDescontoOperador,
+    retiradaMensalDono,
+  } = parsed.data;
 
   if (!isValidDocument(documento)) {
     return reply.status(400).send({ error: 'CPF ou CNPJ inválido pelos dígitos verificadores.' });
@@ -857,6 +934,202 @@ server.post('/api/pdv/sync-offline', { preHandler: [authenticate] }, async (requ
 });
 
 // -------------------------------------------------------------
+// SALVAGUARDA CONTRA EXCLUSÃO DESTRUTIVA (REGRA 1) & SOFT DELETE
+// -------------------------------------------------------------
+
+// 1. Soft Delete de Produtos (Inativação e Arquivamento Seguro)
+server.delete('/api/produtos/:id', { preHandler: [authenticate] }, async (request, reply) => {
+  if (request.user.role !== 'DONO') {
+    return reply.status(403).send({ error: 'Apenas usuários DONO podem excluir produtos.' });
+  }
+
+  const { id } = request.params as { id: string };
+  const empresaId = request.user.empresaId;
+  const produto = db.produtos.get(id);
+
+  if (!produto || produto.empresaId !== empresaId || produto.deletedAt) {
+    return reply.status(404).send({ error: 'Produto não encontrado.' });
+  }
+
+  // Soft Delete universal: preserva histórico fiscal, vendas e movimentações
+  produto.ativo = false;
+  produto.isDeleted = true;
+  produto.deletedAt = new Date().toISOString();
+  db.produtos.set(id, produto);
+
+  db.auditoria.push({
+    id: crypto.randomUUID(),
+    empresaId,
+    usuarioId: request.user.userId,
+    acao: 'SOFT_DELETE_PRODUTO',
+    tabelaAfetada: 'produtos',
+    registroId: id,
+    detalhes: `Produto "${produto.nome}" inativado com preservação de histórico.`,
+    createdAt: new Date().toISOString(),
+  });
+
+  return {
+    sucesso: true,
+    operacao: 'SOFT_DELETE',
+    mensagem: `Produto "${produto.nome}" inativado com sucesso (Soft Delete). Todo o histórico de vendas foi mantido.`,
+  };
+});
+
+// 2. Soft Delete de Despesas
+server.delete('/api/despesas/:id', { preHandler: [authenticate] }, async (request, reply) => {
+  if (request.user.role !== 'DONO') {
+    return reply.status(403).send({ error: 'Acesso restrito ao Dono.' });
+  }
+
+  const { id } = request.params as { id: string };
+  const empresaId = request.user.empresaId;
+  const despesa = db.despesas.get(id);
+
+  if (!despesa || despesa.empresaId !== empresaId || despesa.deletedAt) {
+    return reply.status(404).send({ error: 'Despesa não encontrada.' });
+  }
+
+  despesa.isDeleted = true;
+  despesa.deletedAt = new Date().toISOString();
+  db.despesas.set(id, despesa);
+
+  db.auditoria.push({
+    id: crypto.randomUUID(),
+    empresaId,
+    usuarioId: request.user.userId,
+    acao: 'SOFT_DELETE_DESPESA',
+    tabelaAfetada: 'despesas',
+    registroId: id,
+    detalhes: `Despesa "${despesa.descricao}" (${formatBRL(despesa.valor)}) arquivada via Soft Delete.`,
+    createdAt: new Date().toISOString(),
+  });
+
+  return {
+    sucesso: true,
+    operacao: 'SOFT_DELETE',
+    mensagem: `Despesa "${despesa.descricao}" arquivada com sucesso (Soft Delete).`,
+  };
+});
+
+// 3. Protocolo de Salvaguarda Destrutiva — Solicitação de Desafio (Regra 1: 3 Etapas Consecutivas)
+server.post('/api/security/destructive-action/challenge', { preHandler: [authenticate] }, async (request, reply) => {
+  if (request.user.role !== 'DONO') {
+    return reply.status(403).send({ error: 'Operações destrutivas exigem privilégio exclusivo de DONO.' });
+  }
+
+  const parsed = challengeRequestSchema.safeParse(request.body);
+  if (!parsed.success) {
+    return reply.status(400).send({ error: parsed.error.issues[0].message });
+  }
+
+  const { recurso, recursoId } = parsed.data;
+  const empresaId = request.user.empresaId;
+
+  let descricaoRecurso = `${recurso} (${recursoId})`;
+  let registrosVinculados = 0;
+
+  if (recurso === 'PRODUTO') {
+    const p = db.produtos.get(recursoId);
+    if (!p || p.empresaId !== empresaId) {
+      return reply.status(404).send({ error: 'Produto não encontrado.' });
+    }
+    descricaoRecurso = `Produto: ${p.nome}`;
+    for (const v of db.vendas.values()) {
+      if (v.empresaId === empresaId && v.itens?.some((i) => i.produtoId === recursoId)) {
+        registrosVinculados++;
+      }
+    }
+  } else if (recurso === 'DESPESA') {
+    const d = db.despesas.get(recursoId);
+    if (!d || d.empresaId !== empresaId) {
+      return reply.status(404).send({ error: 'Despesa não encontrada.' });
+    }
+    descricaoRecurso = `Despesa: ${d.descricao} (${formatBRL(d.valor)})`;
+  }
+
+  const desafio = criarDesafioExclusao(
+    empresaId,
+    request.user.userId,
+    recurso,
+    recursoId,
+    descricaoRecurso,
+    registrosVinculados
+  );
+
+  return reply.send({
+    sucesso: true,
+    mensagem: 'Desafio de salvaguarda destrutiva iniciado (Etapa 1/3). Recomendamos a alternativa segura de Soft Delete.',
+    desafio,
+  });
+});
+
+// 4. Protocolo de Salvaguarda Destrutiva — Verificação e Confirmação de Etapas
+server.post('/api/security/destructive-action/verify', { preHandler: [authenticate] }, async (request, reply) => {
+  if (request.user.role !== 'DONO') {
+    return reply.status(403).send({ error: 'Operações destrutivas exigem privilégio exclusivo de DONO.' });
+  }
+
+  const parsed = verifyRequestSchema.safeParse(request.body);
+  if (!parsed.success) {
+    return reply.status(400).send({ error: parsed.error.issues[0].message });
+  }
+
+  const empresaId = request.user.empresaId;
+  const usuario = db.usuarios.get(request.user.userId);
+  if (!usuario) {
+    return reply.status(401).send({ error: 'Usuário não localizado.' });
+  }
+
+  try {
+    const resultado = await processarDesafioExclusao(
+      parsed.data as DestructiveActionRequest,
+      empresaId,
+      request.user.userId,
+      usuario.senhaHash,
+      // Callback Hard Delete aprovado após 3 confirmações rigorosas
+      async () => {
+        if (parsed.data.recurso === 'PRODUTO') {
+          db.produtos.delete(parsed.data.recursoId);
+        } else if (parsed.data.recurso === 'DESPESA') {
+          db.despesas.delete(parsed.data.recursoId);
+        }
+        db.auditoria.push({
+          id: crypto.randomUUID(),
+          empresaId,
+          usuarioId: request.user.userId,
+          acao: 'HARD_DELETE_EXECUTADO',
+          tabelaAfetada: parsed.data.recurso.toLowerCase(),
+          registroId: parsed.data.recursoId,
+          detalhes: `HARD DELETE FÍSICO executado após aprovação nas 3 etapas de confirmação. Justificativa: ${parsed.data.justificativa}`,
+          createdAt: new Date().toISOString(),
+        });
+      },
+      // Callback Soft Delete escolhido (alternativa não-destrutiva)
+      async () => {
+        if (parsed.data.recurso === 'PRODUTO') {
+          const p = db.produtos.get(parsed.data.recursoId);
+          if (p) {
+            p.ativo = false;
+            p.isDeleted = true;
+            p.deletedAt = new Date().toISOString();
+          }
+        } else if (parsed.data.recurso === 'DESPESA') {
+          const d = db.despesas.get(parsed.data.recursoId);
+          if (d) {
+            d.isDeleted = true;
+            d.deletedAt = new Date().toISOString();
+          }
+        }
+      }
+    );
+
+    return reply.send(resultado);
+  } catch (err: any) {
+    return reply.status(400).send({ error: err.message });
+  }
+});
+
+// -------------------------------------------------------------
 // DEMAIS ROTAS DA ONDA 1 MANTIDAS (Produtos, Despesas, Indicadores, Precificação, Alertas)
 // -------------------------------------------------------------
 server.get('/api/produtos', { preHandler: [authenticate] }, async (request) => {
@@ -864,7 +1137,8 @@ server.get('/api/produtos', { preHandler: [authenticate] }, async (request) => {
   const produtosDaEmpresa: ProdutoDTO[] = [];
 
   for (const p of db.produtos.values()) {
-    if (p.empresaId === empresaId && p.ativo) {
+    // Filtra automaticamente produtos inativados ou com soft delete (deletedAt)
+    if (p.empresaId === empresaId && p.ativo && !p.deletedAt) {
       if (request.user.role === 'OPERADOR') {
         produtosDaEmpresa.push({
           ...p,
@@ -884,7 +1158,10 @@ server.get('/api/despesas', { preHandler: [authenticate] }, async (request, repl
   if (request.user.role !== 'DONO') {
     return reply.status(403).send({ error: 'Acesso negado.' });
   }
-  return Array.from(db.despesas.values()).filter((d) => d.empresaId === request.user.empresaId);
+  // Filtra automaticamente despesas com soft delete
+  return Array.from(db.despesas.values()).filter(
+    (d) => d.empresaId === request.user.empresaId && !d.deletedAt
+  );
 });
 
 server.get('/api/indicadores', { preHandler: [authenticate] }, async (request, reply) => {
@@ -899,9 +1176,15 @@ server.get('/api/indicadores', { preHandler: [authenticate] }, async (request, r
   const inicioMes = new Date(hoje.getUTCFullYear(), hoje.getUTCMonth(), 1).toISOString();
   const fimMes = new Date(hoje.getUTCFullYear(), hoje.getUTCMonth() + 1, 0, 23, 59, 59).toISOString();
 
-  const vendasEmpresa = Array.from(db.vendas.values()).filter((v) => v.empresaId === empresaId);
-  const despesasEmpresa = Array.from(db.despesas.values()).filter((d) => d.empresaId === empresaId);
-  const produtosEmpresa = Array.from(db.produtos.values()).filter((p) => p.empresaId === empresaId);
+  const vendasEmpresa = Array.from(db.vendas.values()).filter(
+    (v) => v.empresaId === empresaId && !v.deletedAt
+  );
+  const despesasEmpresa = Array.from(db.despesas.values()).filter(
+    (d) => d.empresaId === empresaId && !d.deletedAt
+  );
+  const produtosEmpresa = Array.from(db.produtos.values()).filter(
+    (p) => p.empresaId === empresaId && !p.deletedAt
+  );
 
   return calcularIndicadores({
     vendas: vendasEmpresa,
@@ -930,9 +1213,15 @@ server.get('/api/alertas', { preHandler: [authenticate] }, async (request) => {
   const empresaId = request.user.empresaId;
   const empresa = db.empresas.get(empresaId);
 
-  const produtosEmpresa = Array.from(db.produtos.values()).filter((p) => p.empresaId === empresaId);
-  const vendasEmpresa = Array.from(db.vendas.values()).filter((v) => v.empresaId === empresaId);
-  const despesasEmpresa = Array.from(db.despesas.values()).filter((d) => d.empresaId === empresaId);
+  const produtosEmpresa = Array.from(db.produtos.values()).filter(
+    (p) => p.empresaId === empresaId && !p.deletedAt
+  );
+  const vendasEmpresa = Array.from(db.vendas.values()).filter(
+    (v) => v.empresaId === empresaId && !v.deletedAt
+  );
+  const despesasEmpresa = Array.from(db.despesas.values()).filter(
+    (d) => d.empresaId === empresaId && !d.deletedAt
+  );
 
   const hoje = new Date();
   const inicioMes = new Date(hoje.getUTCFullYear(), hoje.getUTCMonth(), 1).toISOString();

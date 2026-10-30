@@ -35,14 +35,22 @@
     // Helpers de Formatação — Regra integridade-e-validacao-de-dados-financeiros
     // Todos os valores monetários devem usar Intl.NumberFormat pt-BR
     // ------------------------------------------------------------------
-    const fmtBRL = (v) =>
-      new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v);
+    const fmtBRL = (v) => {
+      if (v === null || v === undefined || v === '') return 'R$ 0,00';
+      const num = typeof v === 'string'
+        ? (v.includes(',') ? parseFloat(v.replace(/[R$\s.]/g, '').replace(',', '.')) : parseFloat(v.replace(/[R$\s]/g, '')))
+        : Number(v);
+      if (isNaN(num)) return 'R$ 0,00';
+      return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(num);
+    };
 
-    const fmtPct = (v, casas = 1) =>
-      new Intl.NumberFormat('pt-BR', {
+    const fmtPct = (v, casas = 1) => {
+      const num = Number(v) || 0;
+      return new Intl.NumberFormat('pt-BR', {
         minimumFractionDigits: casas,
         maximumFractionDigits: casas,
-      }).format(v) + '%';
+      }).format(num) + '%';
+    };
 
     // Helper Decimal: arredonda para 2 casas com ROUND_HALF_UP
     const d2 = (val) => new Decimal(val).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toNumber();
@@ -823,7 +831,7 @@
                                 onClick={() => {
                                   const v = prompt('Valor a receber (R$):', t.saldo.toString());
                                   if (v) {
-                                    alert(`Recebimento de R$ ${v} baixado e lançado no caixa de hoje!`);
+                                    alert(`Recebimento de ${fmtBRL(v)} baixado e lançado no caixa de hoje!`);
                                     setTitulosReceber(prev => prev.filter(item => item.id !== t.id));
                                   }
                                 }}
