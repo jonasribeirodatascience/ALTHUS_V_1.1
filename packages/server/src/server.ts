@@ -56,6 +56,9 @@ import {
 
 import { extrairDadosNfeXml } from './modules/nfe/parser.js';
 import { testSupabaseConnection } from './db/supabase.js';
+import { ProdutosRepository } from './db/repositories/produtosRepository.js';
+import { VendasRepository } from './db/repositories/vendasRepository.js';
+import { DespesasRepository } from './db/repositories/despesasRepository.js';
 
 dotenv.config({ path: '../../.env' });
 dotenv.config();
@@ -525,6 +528,20 @@ server.post('/api/pdv/vender', { preHandler: [authenticate] }, async (request, r
     itens: itensProcessados,
   };
 
+  try {
+    await VendasRepository.criar(empresaId, usuarioId, {
+      origem: 'PDV_NATIVO',
+      status: 'CONFIRMADA',
+      valorBruto: novaVenda.valorBruto,
+      valorDesconto: novaVenda.valorDesconto,
+      valorLiquido: novaVenda.valorLiquido,
+      formaPagamento: novaVenda.formaPagamento,
+      itens: novaVenda.itens,
+    });
+  } catch (err: any) {
+    server.log.warn({ event: 'supabase_venda_fallback', message: err.message });
+  }
+
   db.vendas.set(vendaId, novaVenda);
 
   // Se foi venda a prazo (fiado / F-18), cria título em contas a receber
@@ -953,6 +970,12 @@ server.delete('/api/produtos/:id', { preHandler: [authenticate] }, async (reques
   }
 
   // Soft Delete universal: preserva histórico fiscal, vendas e movimentações
+  try {
+    await ProdutosRepository.softDelete(empresaId, id);
+  } catch (err: any) {
+    server.log.warn({ event: 'supabase_soft_delete_produto_fallback', message: err.message });
+  }
+
   produto.ativo = false;
   produto.isDeleted = true;
   produto.deletedAt = new Date().toISOString();
@@ -988,6 +1011,12 @@ server.delete('/api/despesas/:id', { preHandler: [authenticate] }, async (reques
 
   if (!despesa || despesa.empresaId !== empresaId || despesa.deletedAt) {
     return reply.status(404).send({ error: 'Despesa não encontrada.' });
+  }
+
+  try {
+    await DespesasRepository.softDelete(empresaId, id);
+  } catch (err: any) {
+    server.log.warn({ event: 'supabase_soft_delete_despesa_fallback', message: err.message });
   }
 
   despesa.isDeleted = true;
@@ -1135,10 +1164,27 @@ server.post('/api/security/destructive-action/verify', { preHandler: [authentica
 // -------------------------------------------------------------
 server.get('/api/produtos', { preHandler: [authenticate] }, async (request) => {
   const empresaId = request.user.empresaId;
-  const produtosDaEmpresa: ProdutoDTO[] = [];
 
+  // 1. Tenta listar diretamente do Supabase (com RLS e index scan)
+  try {
+    const produtosSupabase = await ProdutosRepository.listar(empresaId);
+    if (produtosSupabase.length > 0) {
+      if (request.user.role === 'OPERADOR') {
+        return produtosSupabase.map((p) => ({
+          ...p,
+          custoUnitario: 0,
+          variacoes: p.variacoes?.map((v) => ({ ...v, custoEfetivo: 0 })),
+        }));
+      }
+      return produtosSupabase;
+    }
+  } catch (err: any) {
+    server.log.warn({ event: 'supabase_produtos_fallback', message: err.message });
+  }
+
+  // 2. Fallback de contingência em memória
+  const produtosDaEmpresa: ProdutoDTO[] = [];
   for (const p of db.produtos.values()) {
-    // Filtra automaticamente produtos inativados ou com soft delete (deletedAt)
     if (p.empresaId === empresaId && p.ativo && !p.deletedAt) {
       if (request.user.role === 'OPERADOR') {
         produtosDaEmpresa.push({
@@ -1159,9 +1205,22 @@ server.get('/api/despesas', { preHandler: [authenticate] }, async (request, repl
   if (request.user.role !== 'DONO') {
     return reply.status(403).send({ error: 'Acesso negado.' });
   }
-  // Filtra automaticamente despesas com soft delete
+
+  const empresaId = request.user.empresaId;
+
+  // 1. Tenta listar do Supabase
+  try {
+    const despesasSupabase = await DespesasRepository.listar(empresaId);
+    if (despesasSupabase.length > 0) {
+      return despesasSupabase;
+    }
+  } catch (err: any) {
+    server.log.warn({ event: 'supabase_despesas_fallback', message: err.message });
+  }
+
+  // 2. Fallback de contingência
   return Array.from(db.despesas.values()).filter(
-    (d) => d.empresaId === request.user.empresaId && !d.deletedAt
+    (d) => d.empresaId === empresaId && !d.deletedAt
   );
 });
 
