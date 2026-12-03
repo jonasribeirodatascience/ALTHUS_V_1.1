@@ -1,5 +1,5 @@
 import React from 'react';
-import { FileText, Download, Copy } from 'lucide-react';
+import { FileText, Download, Copy, Info } from 'lucide-react';
 import { VendaDTO, formatBRL } from '@althus/shared';
 
 export interface DadosEmissaoViewProps {
@@ -8,7 +8,7 @@ export interface DadosEmissaoViewProps {
 
 export const DadosEmissaoView: React.FC<DadosEmissaoViewProps> = ({ vendas }) => {
   const exportarCsv = () => {
-    const csvRows = ['Data;Venda;Item;Quantidade;Unidade;PrecoUnitario;Total;FormaPagamento'];
+    const csvRows = ['Data;Atendimento;Produto;Quantidade;Unidade;PrecoUnitario;Total;FormaPagamento'];
     vendas.forEach((v) => {
       v.itens?.forEach((i) => {
         csvRows.push(
@@ -20,86 +20,101 @@ export const DadosEmissaoView: React.FC<DadosEmissaoViewProps> = ({ vendas }) =>
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.setAttribute('download', 'dados_para_emissao.csv');
+    link.setAttribute('download', 'relatorio_vendas_para_contador.csv');
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
   };
 
   const copiarDados = (v: VendaDTO) => {
-    const texto = `Venda: ${v.id}\nData: ${v.dataHoraVenda}\nItens:\n${v.itens
+    const texto = `Atendimento: ${v.id}\nData: ${v.dataHoraVenda}\nItens:\n${v.itens
       ?.map((i) => `- ${i.quantidade}x ${i.produtoNome} - ${formatBRL(i.valorTotal)}`)
       .join('\n')}\nTotal: ${formatBRL(v.valorLiquido)}`;
     navigator.clipboard.writeText(texto);
-    alert('Dados da venda copiados para a área de transferência!');
+    alert('Resumo da venda copiado! Agora basta colar no seu emissor de nota fiscal.');
   };
 
   return (
-    <div className="space-y-4 max-w-5xl mx-auto">
-      <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3">
-        <div className="flex items-center justify-between">
-          <div>
-            <h3 className="font-bold text-slate-900 text-lg flex items-center space-x-2">
-              <FileText className="w-5 h-5 text-emerald-700" />
-              <span>Dados para Emissão de Nota Fiscal</span>
-            </h3>
-            <p className="text-xs text-slate-500">
-              O ALTHUS não emite notas fiscais no MVP. Use este relatório para copiar ou exportar os dados das vendas para o seu emissor fiscal.
-            </p>
+    <div className="max-w-5xl mx-auto">
+      <div className="althus-card p-6 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#EDF2F7] pb-4">
+          <div className="flex items-start gap-3.5">
+            <div className="w-11 h-11 rounded-full bg-[#0056B3] text-white flex items-center justify-center shrink-0">
+              <FileText className="w-5 h-5" strokeWidth={1.8} />
+            </div>
+            <div>
+              <h2 className="font-bold text-[#1E293B] text-lg">
+                Relatório de Vendas para Emissão de Nota Fiscal e Contabilidade
+              </h2>
+              <p className="text-xs text-[#64748B] mt-0.5">
+                Copie rapidamente os itens de cada venda ou baixe a planilha consolidada para enviar
+                ao seu contador ou preencher seu emissor fiscal.
+              </p>
+            </div>
           </div>
+
           <button
+            type="button"
             onClick={exportarCsv}
-            className="flex items-center space-x-1.5 px-3 py-2 bg-slate-800 text-white rounded-lg text-xs font-semibold hover:bg-slate-700 transition"
+            className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] bg-[#0056B3] hover:bg-[#004494] text-white rounded-xl text-xs font-bold transition shadow-sm"
           >
-            <Download className="w-4 h-4" />
-            <span>Exportar CSV (Padrão BR)</span>
+            <Download className="w-4 h-4" strokeWidth={1.8} />
+            <span>Baixar Planilha para Contabilidade</span>
           </button>
         </div>
 
-        {/* Aviso Fixo CA-04 */}
-        <div className="p-3 bg-blue-50 border border-blue-200 text-blue-900 rounded-lg text-xs font-semibold">
-          ⚠️ Relatório gerencial. Não é documento fiscal e não substitui a nota fiscal.
+        {/* Aviso comercial claro */}
+        <div className="p-3.5 bg-[#EFF6FF] border border-[#0056B3]/20 text-[#0056B3] rounded-xl text-xs font-medium flex items-center gap-2.5">
+          <Info className="w-4 h-4 shrink-0" strokeWidth={1.8} />
+          <span>
+            Este resumo gerencial facilita a conferência das suas vendas e o preenchimento rápido no
+            emissor de nota fiscal da sua preferência.
+          </span>
         </div>
 
-        <div className="border border-slate-200 rounded-xl overflow-hidden">
+        <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
-            <thead className="bg-slate-50 text-slate-500 text-xs font-semibold uppercase">
+            <thead className="border-b border-[#E2E8F0] text-[#64748B] text-xs font-medium">
               <tr>
-                <th className="py-2.5 px-4">Data/Hora</th>
-                <th className="py-2.5 px-4">Itens</th>
-                <th className="py-2.5 px-4">Forma Pgto</th>
-                <th className="py-2.5 px-4 text-right">Total</th>
-                <th className="py-2.5 px-4 text-center">Ação</th>
+                <th className="py-3 px-4">Data e Horário</th>
+                <th className="py-3 px-4">Produtos Vendidos</th>
+                <th className="py-3 px-4">Pagamento</th>
+                <th className="py-3 px-4 text-right">Valor Total</th>
+                <th className="py-3 px-4 text-right">Ação</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 text-xs">
+            <tbody className="divide-y divide-[#EDF2F7] text-[13px]">
               {vendas
                 .filter((v) => v.status === 'CONFIRMADA')
                 .map((v) => (
-                  <tr key={v.id} className="hover:bg-slate-50">
-                    <td className="py-3 px-4 text-slate-600 font-mono">
+                  <tr key={v.id} className="hover:bg-[#F8FAFC] transition">
+                    <td className="py-3.5 px-4 text-[#64748B]">
                       {new Date(v.dataHoraVenda).toLocaleString()}
                     </td>
-                    <td className="py-3 px-4">
+                    <td className="py-3.5 px-4">
                       {v.itens?.map((it, idx) => (
-                        <div key={idx} className="font-medium text-slate-800">
-                          {it.quantidade}x {it.produtoNome} {it.tamanho ? `(${it.tamanho}/${it.cor})` : ''}
+                        <div key={idx} className="font-semibold text-[#1E293B]">
+                          {it.quantidade}x {it.produtoNome}{' '}
+                          {it.tamanho ? `(${it.tamanho}/${it.cor})` : ''}
                         </div>
                       ))}
                     </td>
-                    <td className="py-3 px-4">
-                      <span className="px-2 py-0.5 rounded bg-slate-100 font-semibold">{v.formaPagamento}</span>
+                    <td className="py-3.5 px-4">
+                      <span className="px-2.5 py-0.5 rounded-full text-xs bg-[#F4F6F9] text-[#1E293B] font-semibold">
+                        {v.formaPagamento}
+                      </span>
                     </td>
-                    <td className="py-3 px-4 text-right font-mono font-bold text-slate-900">
+                    <td className="py-3.5 px-4 text-right font-bold text-[#1E293B]">
                       {formatBRL(v.valorLiquido)}
                     </td>
-                    <td className="py-3 px-4 text-center">
+                    <td className="py-3.5 px-4 text-right">
                       <button
+                        type="button"
                         onClick={() => copiarDados(v)}
-                        className="flex items-center space-x-1 px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded text-xs font-medium mx-auto"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] bg-[#F4F6F9] hover:bg-[#EFF6FF] hover:text-[#0056B3] text-[#1E293B] rounded-lg text-xs font-semibold transition"
                       >
-                        <Copy className="w-3.5 h-3.5" />
-                        <span>Copiar</span>
+                        <Copy className="w-3.5 h-3.5" strokeWidth={1.8} />
+                        <span>Copiar dados</span>
                       </button>
                     </td>
                   </tr>

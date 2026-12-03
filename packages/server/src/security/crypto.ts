@@ -65,6 +65,48 @@ export function generateBlindIndex(doc: string): string {
 }
 
 /**
+ * Validação fail-fast de segredos criptográficos obrigatórios em produção (Regra 3).
+ */
+export function assertProductionSecurityEnv(): void {
+  if (process.env.NODE_ENV !== 'production') return;
+
+  const missing: string[] = [];
+  const jwt = (process.env.JWT_SECRET || '').trim();
+  const enc = (process.env.ENCRYPTION_KEY || '').trim();
+  const pepper = (process.env.BLIND_INDEX_PEPPER || '').trim();
+
+  if (jwt.length < 32 || jwt.includes('super-secret-jwt-key')) {
+    missing.push('JWT_SECRET (mínimo 32 caracteres aleatórios)');
+  }
+  if (!/^[0-9a-fA-F]{64}$/.test(enc) || enc.startsWith('0123456789abcdef')) {
+    missing.push('ENCRYPTION_KEY (64 caracteres hex = 32 bytes AES-256)');
+  }
+  if (pepper.length < 32 || pepper.includes('pepper-secret-key')) {
+    missing.push('BLIND_INDEX_PEPPER (mínimo 32 caracteres aleatórios)');
+  }
+
+  if (missing.length > 0) {
+    throw new Error(
+      `Falha de segurança na inicialização (produção): configure variáveis criptográficas seguras: ${missing.join(', ')}`
+    );
+  }
+}
+
+/**
+ * Hash SHA-256 determinístico para tokens de verificação de e-mail, reset de senha e IPs
+ */
+export function sha256Hex(value: string): string {
+  return crypto.createHash('sha256').update(value).digest('hex');
+}
+
+/**
+ * Gera token aleatório criptograficamente seguro em hexadecimal
+ */
+export function generateSecureToken(bytes = 32): string {
+  return crypto.randomBytes(bytes).toString('hex');
+}
+
+/**
  * Hash seguro de senha com bcrypt
  */
 export async function hashPassword(password: string): Promise<string> {

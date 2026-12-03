@@ -11,35 +11,44 @@ export const NfeView: React.FC<NfeViewProps> = ({ onSimularXml }) => {
       onSimularXml();
     } else {
       alert(
-        'XML validado! 2 itens identificados no catálogo (Camiseta Polo e Arroz 5kg), estoque atualizado e 1 conta a pagar gerada para 25 dias.'
+        'Nota Fiscal lida com sucesso! 2 produtos identificados no catálogo (Camiseta Polo e Arroz 5kg), quantidades somadas ao estoque e conta a pagar agendada para 25 dias.'
       );
     }
   };
 
   return (
-    <div className="space-y-6 max-w-4xl mx-auto">
-      <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm space-y-4">
-        <div className="flex items-center space-x-3">
-          <FileCode className="w-6 h-6 text-purple-700" />
+    <div className="max-w-3xl mx-auto">
+      <div className="althus-card p-6 space-y-5">
+        <div className="flex items-start gap-3.5 border-b border-[#EDF2F7] pb-4">
+          <div className="w-11 h-11 rounded-full bg-[#0056B3] text-white flex items-center justify-center shrink-0">
+            <FileCode className="w-5 h-5" strokeWidth={1.8} />
+          </div>
           <div>
-            <h3 className="font-bold text-slate-900 text-lg">Entrada de Estoque por XML da NF-e de Compra</h3>
-            <p className="text-xs text-slate-500">
-              Envie o arquivo XML da nota fiscal do fornecedor para dar entrada nas quantidades, atualizar o custo de reposição (S5) e gerar as contas a pagar automaticamente.
+            <h2 className="font-bold text-[#1E293B] text-lg">
+              Entrada de Mercadorias por Nota Fiscal de Compra
+            </h2>
+            <p className="text-xs text-[#64748B] mt-0.5">
+              Envie o arquivo digital da nota fiscal enviada pelo seu fornecedor para abastecer o
+              estoque, atualizar automaticamente o custo de compra dos produtos e agendar as
+              parcelas nas contas a pagar.
             </p>
           </div>
         </div>
 
-        <div className="border-2 border-dashed border-purple-200 rounded-xl p-8 text-center bg-purple-50/50 hover:bg-purple-50 transition cursor-pointer">
-          <Upload className="w-10 h-10 text-purple-400 mx-auto mb-2" />
-          <p className="text-sm font-semibold text-slate-800">
-            Arraste o arquivo XML da NF-e de compra aqui ou clique para selecionar
+        <div className="border-2 border-dashed border-[#0056B3]/30 rounded-2xl p-8 text-center bg-[#F4F6F9] hover:bg-[#EFF6FF]/50 transition">
+          <Upload className="w-10 h-10 text-[#0056B3] mx-auto mb-2.5" strokeWidth={1.8} />
+          <p className="text-sm font-bold text-[#1E293B]">
+            Arraste o arquivo da Nota Fiscal do fornecedor aqui ou clique abaixo
           </p>
-          <p className="text-xs text-slate-500 mt-1">Formato: .xml (Layout NF-e 4.00, Modelo 55)</p>
+          <p className="text-xs text-[#64748B] mt-1">
+            Aceita arquivos de Nota Fiscal Eletrônica (.xml) enviados pelo fornecedor
+          </p>
           <button
+            type="button"
             onClick={handleSimular}
-            className="mt-4 px-4 py-2 bg-purple-700 text-white text-xs font-semibold rounded-lg hover:bg-purple-800"
+            className="mt-5 px-5 py-2.5 min-h-[44px] bg-[#0056B3] hover:bg-[#004494] text-white text-xs font-bold rounded-xl shadow-sm transition"
           >
-            Simular Leitura de XML
+            Selecionar e Ler Nota Fiscal
           </button>
         </div>
       </div>

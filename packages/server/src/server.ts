@@ -1,95 +1,183 @@
 /**
- * ALTHUS by DATALIS — Servidor API Fastify (MVP v1.1 / Ondas 1, 2 e 3 Completas)
- * Monólito Modular: Autenticação, Multi-Tenant, Catálogo, Despesas, Importação,
- * Indicadores, Precificação, PDV Nativo, Dados para Emissão, Devoluções,
- * Fechamento de Caixa, Inventário, XML de NF-e de Compra, Fiado e Sync Offline.
+ * ALTHUS by DATALIS — Servidor API Fastify (Produção v1.1 — 100% PostgreSQL/Supabase)
+ *
+ * Arquitetura e Segurança:
+ * - Persistência 100% real no PostgreSQL/Supabase com RLS forçado via role NOBYPASSRLS (Regra 3)
+ * - Soft Delete universal + Salvaguarda em 3 etapas (Regra 1)
+ * - Sessão segura via Cookie HttpOnly/Secure/SameSite + fallback Bearer JWT
+ * - Teste Grátis de 30 dias (Opção A — sem cartão, 100% funcionalidades) + Paywall/Bloqueio por Plano na fonte
+ * - Planos Mensal e Anual (2 meses grátis) com Stripe Live em 2 Marcos (BILLING_LIVE_ENABLED)
+ * - Zero logs de credenciais, documentos ou valores financeiros sensíveis em produção
  */
 
-import Fastify, { FastifyRequest, FastifyReply } from 'fastify';
+import Fastify, { FastifyReply, FastifyRequest } from 'fastify';
 import cors from '@fastify/cors';
+import cookie from '@fastify/cookie';
+import helmet from '@fastify/helmet';
+import rateLimit from '@fastify/rate-limit';
 import fastifyJwt from '@fastify/jwt';
 import multipart from '@fastify/multipart';
 import dotenv from 'dotenv';
-import crypto from 'node:crypto';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import {
-  calcularPrecificacao,
-  calcularIndicadores,
-  avaliarAlertas,
-  calcularCurvaABC,
-  isValidDocument,
-  cleanDocument,
-  ParametrosPrecificacao,
-  ProdutoDTO,
-  DespesaDTO,
-  VendaDTO,
-  UsuarioDTO,
-  EmpresaDTO,
-  UserRole,
-  FechamentoCaixaDTO,
-  DevolucaoDTO,
-  TituloReceberDTO,
-  formatBRL,
-  validarValorReceita,
-  validarValorDespesa,
+  CATALOGO_PLANOS_ALTHUS,
+  CARENCIA_INADIMPLENCIA_DIAS,
   DestructiveActionRequest,
+  ParametrosPrecificacao,
+  PeriodicidadePlano,
+  PlanoAssinatura,
+  StatusAssinatura,
+  UserRole,
+  Decimal,
+  avaliarAcessoAssinatura,
+  avaliarAlertas,
+  calcularDreGerencial,
+  calcularIndicadores,
+  calcularMrrMensalizado,
+  calcularPrecificacao,
+  calcularQuebraFechamentoCaixa,
+  calcularTotalItemVenda,
+  converterCentavosGateway,
+  formatBRL,
+  isValidDocument,
+  obterValorPlano,
+  roundCurrency,
+  validarValorDespesa,
+  validarValorReceita,
 } from '@althus/shared';
 import { z } from 'zod';
 
 import {
+  assertProductionSecurityEnv,
   hashPassword,
+  sha256Hex,
   verifyPassword,
-  encryptSensitive,
-  generateBlindIndex,
 } from './security/crypto.js';
-
 import {
   criarDesafioExclusao,
   processarDesafioExclusao,
 } from './security/destructiveGuard.js';
-
+import { requireSubscriptionFeature } from './security/subscriptionGuard.js';
 import {
   inspecionarArquivo,
   processarVendasComMapeamento,
   MapeamentoColunasVenda,
 } from './modules/import/parser.js';
-
 import { extrairDadosNfeXml } from './modules/nfe/parser.js';
-import { testSupabaseConnection } from './db/supabase.js';
+import { isDatabaseConfigured, testSupabaseConnection } from './db/supabase.js';
+import { EmpresasRepository } from './db/repositories/empresasRepository.js';
+import { UsuariosRepository } from './db/repositories/usuariosRepository.js';
 import { ProdutosRepository } from './db/repositories/produtosRepository.js';
 import { VendasRepository } from './db/repositories/vendasRepository.js';
 import { DespesasRepository } from './db/repositories/despesasRepository.js';
+import { AssinaturasRepository } from './db/repositories/assinaturasRepository.js';
+import {
+  AuditoriaRepository,
+  CaixaRepository,
+  ClientesRepository,
+  ComprasRepository,
+  DevolucoesRepository,
+  NfeRepository,
+  TitulosReceberRepository,
+} from './db/repositories/operacionalRepositories.js';
+import {
+  GatewayAuthError,
+  GatewayRequestError,
+  criarSessaoCheckoutStripe,
+  criarSessaoPortalStripe,
+  isBillingLiveEnabled,
+  isStripeConfigured,
+  resolverPlanoPorPriceId,
+  verificarAssinaturaWebhookStripe,
+} from './modules/billing/stripeService.js';
+import { EmailService, isEmailProviderConfigured } from './modules/email/emailService.js';
+import { executarCicloDiarioTrials } from './modules/billing/trialScheduler.js';
 
-dotenv.config({ path: '../../.env' });
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+dotenv.config({ path: path.resolve(__dirname, '../../../.env') });
 dotenv.config();
 
-// Conformidade com Regra seguranca-e-privacidade-de-dados-do-usuario:
-// Redact automático de senhas, documentos, cartões e valores em logs de produção
+const IS_PROD = process.env.NODE_ENV === 'production';
+const SESSION_COOKIE_NAME = 'althus_session';
+
+// Fail-fast de variáveis críticas em produção (Regra 3)
+assertProductionSecurityEnv();
+if (IS_PROD) {
+  if (!isDatabaseConfigured()) {
+    throw new Error('DATABASE_URL válida do Supabase é obrigatória em produção.');
+  }
+  if (!process.env.CORS_ORIGIN || !process.env.CLIENT_URL) {
+    throw new Error('CORS_ORIGIN e CLIENT_URL são obrigatórios em produção.');
+  }
+  if (process.env.BILLING_LIVE_ENABLED === 'true') {
+    if (!isStripeConfigured() || !process.env.STRIPE_WEBHOOK_SECRET) {
+      throw new Error(
+        'BILLING_LIVE_ENABLED=true exige STRIPE_SECRET_KEY e STRIPE_WEBHOOK_SECRET configurados.'
+      );
+    }
+  }
+}
+
 const server = Fastify({
+  trustProxy: true,
   logger: {
-    level: process.env.NODE_ENV === 'production' ? 'info' : 'debug',
+    level: IS_PROD ? 'info' : 'debug',
     redact: [
       'req.headers.authorization',
+      'req.headers.cookie',
+      'req.headers["stripe-signature"]',
       '*.senha',
       '*.senhaHash',
       '*.password',
       '*.documento',
       '*.docCriptografado',
       '*.cartao',
+      '*.valor',
       '*.valorTotal',
+      '*.valorMensal',
+      '*.valorCobranca',
+      '*.amount_paid',
       '*.saldoRestante',
+      '*.token',
     ],
   },
-  bodyLimit: 25 * 1024 * 1024, // 25 MB limite para XMLs e planilhas
+  bodyLimit: 25 * 1024 * 1024,
+});
+
+const corsOrigin = process.env.CORS_ORIGIN
+  ? process.env.CORS_ORIGIN.split(',').map((o) => o.trim()).filter(Boolean)
+  : true;
+
+await server.register(helmet, {
+  contentSecurityPolicy: false,
+  crossOriginResourcePolicy: { policy: 'cross-origin' },
 });
 
 await server.register(cors, {
-  origin: true,
+  origin: corsOrigin,
   credentials: true,
 });
 
+await server.register(cookie);
+
+await server.register(rateLimit, {
+  max: 240,
+  timeWindow: '1 minute',
+});
+
 await server.register(fastifyJwt, {
-  secret: process.env.JWT_SECRET || 'althus-super-secret-jwt-key-min-32-chars-long',
+  secret: process.env.JWT_SECRET || 'althus-dev-only-jwt-secret-min-32-chars-long',
+  cookie: {
+    cookieName: SESSION_COOKIE_NAME,
+    signed: false,
+  },
+  sign: {
+    expiresIn: process.env.JWT_EXPIRES_IN || '8h',
+  },
 });
 
 await server.register(multipart, {
@@ -98,148 +186,13 @@ await server.register(multipart, {
   },
 });
 
-// -------------------------------------------------------------
-// Armazenamento em Memória / Mock Estruturado Multi-Tenant
-// -------------------------------------------------------------
-interface DbStore {
-  empresas: Map<string, EmpresaDTO & { docCriptografado: string; blindIndex: string }>;
-  usuarios: Map<string, UsuarioDTO & { senhaHash: string }>;
-  produtos: Map<string, ProdutoDTO>;
-  despesas: Map<string, DespesaDTO>;
-  vendas: Map<string, VendaDTO>;
-  devolucoes: Map<string, DevolucaoDTO>;
-  fechamentos: Map<string, FechamentoCaixaDTO>;
-  titulosReceber: Map<string, TituloReceberDTO>;
-  nfeChavesImportadas: Set<string>;
-  auditoria: Array<any>;
-}
-
-const db: DbStore = {
-  empresas: new Map(),
-  usuarios: new Map(),
-  produtos: new Map(),
-  despesas: new Map(),
-  vendas: new Map(),
-  devolucoes: new Map(),
-  fechamentos: new Map(),
-  titulosReceber: new Map(),
-  nfeChavesImportadas: new Set(),
-  auditoria: [],
-};
-
-// Seed de demonstração
-const demoEmpresaId = '11111111-1111-1111-1111-111111111111';
-const demoDonoId = '22222222-2222-2222-2222-222222222222';
-const demoOperadorId = '33333333-3333-3333-3333-333333333333';
-
-db.empresas.set(demoEmpresaId, {
-  id: demoEmpresaId,
-  nomeFantasia: 'Mercado & Moda Althus',
-  razaoSocial: 'Comércio Varejista Althus Ltda',
-  documentoMasked: '12.***.789/0001-**',
-  docCriptografado: encryptSensitive('12345678000195'),
-  blindIndex: generateBlindIndex('12345678000195'),
-  estado: 'MS',
-  tipoNegocio: 'Vestuário e Minimercado',
-  regimeTributario: 'Simples Nacional',
-  saldoInicialCaixa: 1500.00,
-  diasFuncionamentoMes: 26,
-  limiteDescontoOperador: 10.0,
-  retiradaMensalDono: 3500.00,
-  createdAt: new Date().toISOString(),
-});
-
-db.usuarios.set(demoDonoId, {
-  id: demoDonoId,
-  empresaId: demoEmpresaId,
-  nome: 'Carlos Dono',
-  email: 'dono@althus.com.br',
-  role: 'DONO',
-  ativo: true,
-  senhaHash: await hashPassword('123456'),
-  createdAt: new Date().toISOString(),
-});
-
-db.usuarios.set(demoOperadorId, {
-  id: demoOperadorId,
-  empresaId: demoEmpresaId,
-  nome: 'Mariana Operadora',
-  email: 'caixa@althus.com.br',
-  role: 'OPERADOR',
-  ativo: true,
-  senhaHash: await hashPassword('123456'),
-  createdAt: new Date().toISOString(),
-});
-
-// Seed de Produtos e Variações
-const p1Id = 'p1-camiseta-polo';
-db.produtos.set(p1Id, {
-  id: p1Id,
-  empresaId: demoEmpresaId,
-  nome: 'Camiseta Polo Básica',
-  categoria: 'Vestuário',
-  unidade: 'un',
-  custoUnitario: 35.00,
-  precoVenda: 79.90,
-  estoqueAtual: 42,
-  estoqueMinimo: 15,
-  ativo: true,
-  possuiVariacoes: true,
-  variacoes: [
-    { id: 'v1-m-azul', produtoId: p1Id, empresaId: demoEmpresaId, tamanho: 'M', cor: 'Azul', codigoBarras: '789100000001', estoqueAtual: 8, estoqueMinimo: 5, ativo: true, custoEfetivo: 35.00, precoEfetivo: 79.90 },
-    { id: 'v2-g-preto', produtoId: p1Id, empresaId: demoEmpresaId, tamanho: 'G', cor: 'Preto', codigoBarras: '789100000002', estoqueAtual: 14, estoqueMinimo: 5, ativo: true, custoEfetivo: 35.00, precoEfetivo: 79.90 },
-  ],
-  createdAt: new Date().toISOString(),
-  updatedAt: new Date().toISOString(),
-});
-
-const p2Id = 'p2-arroz-5kg';
-db.produtos.set(p2Id, {
-  id: p2Id,
-  empresaId: demoEmpresaId,
-  nome: 'Arroz Tipo 1 - 5kg',
-  categoria: 'Mercearia',
-  codigoBarras: '789200000001',
-  unidade: 'un',
-  custoUnitario: 22.50,
-  precoVenda: 29.90,
-  estoqueAtual: 4,
-  estoqueMinimo: 10,
-  ativo: true,
-  possuiVariacoes: false,
-  createdAt: new Date().toISOString(),
-  updatedAt: new Date().toISOString(),
-});
-
-const p3Id = 'p3-queijo-kg';
-db.produtos.set(p3Id, {
-  id: p3Id,
-  empresaId: demoEmpresaId,
-  nome: 'Queijo Muçarela Fatiado (kg)',
-  categoria: 'Laticínios',
-  codigoBarras: '789400000001',
-  unidade: 'kg',
-  custoUnitario: 32.00,
-  precoVenda: 45.90,
-  estoqueAtual: 15.500,
-  estoqueMinimo: 5.000,
-  ativo: true,
-  possuiVariacoes: false,
-  createdAt: new Date().toISOString(),
-  updatedAt: new Date().toISOString(),
-});
-
-// Middleware de Autenticação
-async function authenticate(request: FastifyRequest, reply: FastifyReply) {
-  try {
-    await request.jwtVerify();
-  } catch (err) {
-    return reply.status(401).send({ error: 'Token de autenticação inválido ou expirado.' });
-  }
-}
-
-declare module 'fastify' {
-  interface FastifyRequest {
+declare module '@fastify/jwt' {
+  interface FastifyJWT {
+    payload: {
+      userId: string;
+      empresaId: string;
+      role: UserRole;
+    };
     user: {
       userId: string;
       empresaId: string;
@@ -248,8 +201,32 @@ declare module 'fastify' {
   }
 }
 
+const DUMMY_BCRYPT_HASH = await hashPassword('althus-dummy-constant-time-secret');
+
+function setSessionCookie(reply: FastifyReply, token: string): void {
+  const isCrossSite =
+    IS_PROD ||
+    (process.env.CLIENT_URL || '').startsWith('https://');
+
+  reply.setCookie(SESSION_COOKIE_NAME, token, {
+    path: '/',
+    httpOnly: true,
+    secure: isCrossSite,
+    sameSite: isCrossSite ? 'none' : 'lax',
+    maxAge: 8 * 60 * 60,
+  });
+}
+
+async function authenticate(request: FastifyRequest, reply: FastifyReply) {
+  try {
+    await request.jwtVerify();
+  } catch {
+    return reply.status(401).send({ error: 'Token de autenticação inválido ou expirado.' });
+  }
+}
+
 // -------------------------------------------------------------
-// SCHEMAS ZOD DE VALIDAÇÃO ESTREITA (Regra 3: Source-Level Security)
+// SCHEMAS ZOD DE VALIDAÇÃO NA FONTE
 // -------------------------------------------------------------
 const registerSchema = z.object({
   nome: z.string().min(2, 'Nome deve ter ao menos 2 caracteres'),
@@ -265,22 +242,32 @@ const registerSchema = z.object({
   diasFuncionamentoMes: z.number().min(1).max(31).optional().default(26),
   limiteDescontoOperador: z.number().min(0).max(100).optional().default(10),
   retiradaMensalDono: z.number().min(0).optional(),
+  aceiteTermos: z.boolean().optional(),
 });
 
 const loginSchema = z.object({
-  email: z.string().email('E-mail inválido'),
+  empresaIdentificador: z.string().optional(),
+  email: z.string().optional(),
+  username: z.string().optional(),
+  perfil: z.enum(['DONO', 'OPERADOR', 'FOUNDER']).optional(),
   senha: z.string().min(1, 'Senha é obrigatória'),
 });
 
+const checkoutAssinaturaSchema = z.object({
+  plano: z.enum(['ESSENCIAL', 'PROFISSIONAL', 'ENTERPRISE']),
+  periodicidade: z.enum(['MENSAL', 'ANUAL']).optional().default('MENSAL'),
+  metodoPagamento: z.enum(['PIX', 'CARTAO']).optional().default('CARTAO'),
+});
+
 const challengeRequestSchema = z.object({
-  recurso: z.enum(['PRODUTO', 'DESPESA', 'CLIENTE', 'EMPRESA']),
+  recurso: z.enum(['PRODUTO', 'DESPESA', 'CLIENTE', 'COMPRA', 'OPERADOR', 'EMPRESA']),
   recursoId: z.string().min(1, 'Identificador do recurso obrigatório'),
 });
 
 const verifyRequestSchema = z.object({
   challengeId: z.string().optional(),
   etapa: z.union([z.literal(1), z.literal(2), z.literal(3)]),
-  recurso: z.enum(['PRODUTO', 'DESPESA', 'CLIENTE', 'EMPRESA']),
+  recurso: z.enum(['PRODUTO', 'DESPESA', 'CLIENTE', 'COMPRA', 'OPERADOR', 'EMPRESA']),
   recursoId: z.string().min(1),
   fraseDigitada: z.string().optional(),
   justificativa: z.string().optional(),
@@ -289,1037 +276,1761 @@ const verifyRequestSchema = z.object({
 });
 
 // -------------------------------------------------------------
-// ROTAS DE AUTENTICAÇÃO (F-01, F-02)
+// ROTAS DE AUTENTICAÇÃO E CADASTRO COM TRIAL 30 DIAS (OPÇÃO A)
 // -------------------------------------------------------------
 
-server.post('/api/auth/register', async (request, reply) => {
-  const parsed = registerSchema.safeParse(request.body);
-  if (!parsed.success) {
-    return reply.status(400).send({ error: parsed.error.issues[0].message });
-  }
-
-  const {
-    nome,
-    email,
-    senha,
-    nomeFantasia,
-    documento,
-    estado,
-    tipoNegocio,
-    razaoSocial,
-    regimeTributario,
-    saldoInicialCaixa,
-    diasFuncionamentoMes,
-    limiteDescontoOperador,
-    retiradaMensalDono,
-  } = parsed.data;
-
-  if (!isValidDocument(documento)) {
-    return reply.status(400).send({ error: 'CPF ou CNPJ inválido pelos dígitos verificadores.' });
-  }
-
-  const cleanDoc = cleanDocument(documento);
-  const blindIndex = generateBlindIndex(cleanDoc);
-
-  for (const emp of db.empresas.values()) {
-    if (emp.blindIndex === blindIndex) {
-      return reply.status(400).send({ error: 'Já existe uma empresa cadastrada com este CPF/CNPJ.' });
-    }
-  }
-
-  const empresaId = crypto.randomUUID();
-  const usuarioId = crypto.randomUUID();
-  const senhaHash = await hashPassword(senha);
-
-  const novaEmpresa = {
-    id: empresaId,
-    nomeFantasia,
-    razaoSocial: body.razaoSocial || nomeFantasia,
-    documentoMasked: cleanDoc.length === 11 ? `***.${cleanDoc.slice(3, 6)}.${cleanDoc.slice(6, 9)}-**` : `**.***.${cleanDoc.slice(5, 8)}/0001-**`,
-    docCriptografado: encryptSensitive(cleanDoc),
-    blindIndex,
-    estado,
-    tipoNegocio: tipoNegocio || 'Comércio Varejista',
-    regimeTributario: body.regimeTributario || 'Simples Nacional',
-    saldoInicialCaixa: body.saldoInicialCaixa || 0,
-    diasFuncionamentoMes: body.diasFuncionamentoMes || 26,
-    limiteDescontoOperador: body.limiteDescontoOperador || 10,
-    retiradaMensalDono: body.retiradaMensalDono,
-    createdAt: new Date().toISOString(),
-  };
-
-  const novoUsuario: UsuarioDTO & { senhaHash: string } = {
-    id: usuarioId,
-    empresaId,
-    nome,
-    email,
-    role: 'DONO',
-    ativo: true,
-    senhaHash,
-    createdAt: new Date().toISOString(),
-  };
-
-  db.empresas.set(empresaId, novaEmpresa);
-  db.usuarios.set(usuarioId, novoUsuario);
-
-  const token = server.jwt.sign({
-    userId: usuarioId,
-    empresaId,
-    role: 'DONO',
-  });
-
-  return reply.status(201).send({
-    token,
-    user: { id: usuarioId, nome, email, role: 'DONO', empresaId },
-    empresa: novaEmpresa,
-  });
-});
-
-server.post('/api/auth/login', async (request, reply) => {
-  const { email, senha } = request.body as any;
-
-  let usuarioEncontrado: (UsuarioDTO & { senhaHash: string }) | undefined;
-  for (const u of db.usuarios.values()) {
-    if (u.email.toLowerCase() === String(email).toLowerCase()) {
-      usuarioEncontrado = u;
-      break;
-    }
-  }
-
-  if (!usuarioEncontrado || !usuarioEncontrado.ativo) {
-    return reply.status(401).send({ error: 'Credenciais inválidas ou conta inativa.' });
-  }
-
-  const senhaValida = await verifyPassword(senha, usuarioEncontrado.senhaHash);
-  if (!senhaValida) {
-    return reply.status(401).send({ error: 'Credenciais inválidas.' });
-  }
-
-  const empresa = db.empresas.get(usuarioEncontrado.empresaId);
-
-  const token = server.jwt.sign({
-    userId: usuarioEncontrado.id,
-    empresaId: usuarioEncontrado.empresaId,
-    role: usuarioEncontrado.role,
-  });
-
-  return {
-    token,
-    user: {
-      id: usuarioEncontrado.id,
-      nome: usuarioEncontrado.nome,
-      email: usuarioEncontrado.email,
-      role: usuarioEncontrado.role,
-      empresaId: usuarioEncontrado.empresaId,
-    },
-    empresa,
-  };
-});
-
-// -------------------------------------------------------------
-// ONDA 2: PDV NATIVO (F-05) & REGISTRO DE VENDAS
-// -------------------------------------------------------------
-
-server.post('/api/pdv/vender', { preHandler: [authenticate] }, async (request, reply) => {
-  const empresaId = request.user.empresaId;
-  const usuarioId = request.user.userId;
-  const empresa = db.empresas.get(empresaId);
-
-  const body = request.body as any;
-  const { itens, formaPagamento, clienteId, clienteNome, clienteTelefone, valorDesconto = 0 } = body;
-
-  if (!itens || itens.length === 0) {
-    return reply.status(400).send({ error: 'A venda deve conter pelo menos um item.' });
-  }
-
-  if (!formaPagamento) {
-    return reply.status(400).send({ error: 'Selecione uma forma de pagamento.' });
-  }
-
-  // RN-02: Se for venda a prazo (fiado / F-18), cliente é obrigatório
-  if (formaPagamento === 'A_PRAZO' && !clienteNome) {
-    return reply.status(400).send({ error: 'Venda a prazo (fiado) exige identificação do cliente.' });
-  }
-
-  let totalBruto = 0;
-  const itensProcessados: any[] = [];
-  const alertasEstoqueInconsistente: string[] = [];
-
-  for (const item of itens) {
-    const prod = db.produtos.get(item.produtoId);
-    if (!prod || prod.empresaId !== empresaId) {
-      return reply.status(400).send({ error: `Produto não encontrado: ${item.produtoId}` });
+server.post(
+  '/api/auth/register',
+  { config: { rateLimit: { max: 10, timeWindow: '15 minutes' } } },
+  async (request, reply) => {
+    const parsed = registerSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.status(400).send({ error: parsed.error.issues[0].message });
     }
 
-    const qtd = Number(item.quantidade);
-    if (qtd <= 0) {
-      return reply.status(400).send({ error: `Quantidade inválida para o produto ${prod.nome}` });
+    const d = parsed.data;
+    if (!isValidDocument(d.documento)) {
+      return reply.status(400).send({ error: 'CPF ou CNPJ inválido pelos dígitos verificadores.' });
     }
 
-    let precoUnitario = prod.precoVenda;
-    let custoUnitarioMomento = prod.custoUnitario;
+    try {
+      const { empresa, usuario, assinatura } = await EmpresasRepository.cadastrarEmpresaComTrial({
+        nomeGestor: d.nome,
+        emailGestor: d.email,
+        senha: d.senha,
+        nomeFantasia: d.nomeFantasia,
+        razaoSocial: d.razaoSocial,
+        documento: d.documento,
+        estado: d.estado,
+        tipoNegocio: d.tipoNegocio,
+        regimeTributario: d.regimeTributario,
+        saldoInicialCaixa: d.saldoInicialCaixa,
+        diasFuncionamentoMes: d.diasFuncionamentoMes,
+        limiteDescontoOperador: d.limiteDescontoOperador,
+        retiradaMensalDono: d.retiradaMensalDono,
+      });
 
-    // Se for variação (F-26)
-    if (item.variacaoId && prod.variacoes) {
-      const varItem = prod.variacoes.find((v) => v.id === item.variacaoId);
-      if (varItem) {
-        if (varItem.precoEfetivo) precoUnitario = varItem.precoEfetivo;
-        if (varItem.custoEfetivo) custoUnitarioMomento = varItem.custoEfetivo;
+      const tokenVerificacao = await UsuariosRepository.criarTokenAutenticacao(
+        empresa.id,
+        usuario.id,
+        'VERIFICACAO_EMAIL',
+        24 * 60
+      );
 
-        // Baixa de estoque da variação
-        if (varItem.estoqueAtual < qtd) {
-          alertasEstoqueInconsistente.push(`${prod.nome} (${varItem.tamanho} - ${varItem.cor})`);
+      const emailRes = await EmailService.enviarBoasVindasEConfirmacao({
+        email: usuario.email,
+        nome: usuario.nome,
+        nomeFantasia: empresa.nomeFantasia,
+        codigoAcesso: empresa.codigoAcesso || '',
+        tokenVerificacao,
+        trialFimIso: assinatura.trialFim || new Date().toISOString(),
+      });
+
+      const jwtToken = server.jwt.sign({
+        userId: usuario.id,
+        empresaId: empresa.id,
+        role: usuario.role,
+      });
+      setSessionCookie(reply, jwtToken);
+
+      await AuditoriaRepository.registrar({
+        empresaId: empresa.id,
+        usuarioId: usuario.id,
+        acao: 'CADASTRO_EMPRESA_TRIAL_30D',
+        tabelaAfetada: 'empresas',
+        registroId: empresa.id,
+        detalhes: `Nova empresa criada com status inicial ${assinatura.status}.`,
+      });
+
+      return reply.status(201).send({
+        user: usuario,
+        empresa,
+        assinatura,
+        billingLiveEnabled: isBillingLiveEnabled(),
+        emailConfirmacaoEnviado: emailRes.enviado,
+      });
+    } catch (err: any) {
+      return reply.status(400).send({ error: err.message || 'Erro ao cadastrar empresa.' });
+    }
+  }
+);
+
+server.post(
+  '/api/auth/login',
+  { config: { rateLimit: { max: 20, timeWindow: '5 minutes' } } },
+  async (request, reply) => {
+    const parsed = loginSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.status(400).send({ error: 'Dados inválidos' });
+    }
+
+    const { empresaIdentificador, email, username, perfil, senha } = parsed.data;
+    const ipHash = sha256Hex(request.ip || 'unknown');
+    const userAgent = String(request.headers['user-agent'] || '');
+
+    let empresaIdBusca: string | undefined;
+    if (empresaIdentificador && empresaIdentificador.trim()) {
+      const emp = await EmpresasRepository.buscarParaLogin(empresaIdentificador);
+      if (emp) {
+        empresaIdBusca = emp.id;
+      } else {
+        // Tempo constante contra enumeração de empresas
+        await verifyPassword(senha, DUMMY_BCRYPT_HASH);
+        return reply.status(401).send({ error: 'Dados inválidos' });
+      }
+    }
+
+    const usuario = await UsuariosRepository.buscarParaLogin({
+      empresaId: empresaIdBusca,
+      email: email?.trim() || undefined,
+      username: username?.trim() || undefined,
+      roleEsperado: perfil,
+    });
+
+    if (usuario?.bloqueadoAte) {
+      const bloqueadoAteMs = new Date(usuario.bloqueadoAte).getTime();
+      if (bloqueadoAteMs > Date.now()) {
+        const segundosRestantes = Math.ceil((bloqueadoAteMs - Date.now()) / 1000);
+        return reply.status(429).send({
+          error: 'Dados inválidos',
+          bloqueadoTemporariamente: true,
+          tempoRestanteSegundos: segundosRestantes,
+        });
+      }
+    }
+
+    const hashParaVerificar = usuario ? usuario.senhaHash : DUMMY_BCRYPT_HASH;
+    const senhaValida = await verifyPassword(senha, hashParaVerificar);
+
+    if (!usuario || !usuario.ativo || !senhaValida) {
+      if (usuario) {
+        const resFalha = await UsuariosRepository.registrarTentativaFalha(
+          usuario.empresaId,
+          usuario.id,
+          ipHash,
+          userAgent
+        );
+        if (resFalha.bloqueadoAte && resFalha.bloqueadoAte.getTime() > Date.now()) {
+          return reply.status(429).send({
+            error: 'Dados inválidos',
+            bloqueadoTemporariamente: true,
+            tempoRestanteSegundos: Math.ceil((resFalha.bloqueadoAte.getTime() - Date.now()) / 1000),
+          });
         }
-        varItem.estoqueAtual -= qtd;
       }
-    } else {
-      // Baixa de estoque do produto pai
-      if (prod.estoqueAtual < qtd) {
-        alertasEstoqueInconsistente.push(prod.nome);
-      }
-      prod.estoqueAtual -= qtd;
+      return reply.status(401).send({ error: 'Dados inválidos' });
     }
 
-    // Venda por peso (RN-06 a RN-08): preço por kg arredondado ao centavo
-    const totalItem = Math.round(qtd * precoUnitario * 100) / 100;
-    totalBruto += totalItem;
+    await UsuariosRepository.registrarLoginSucesso(usuario.empresaId, usuario.id, ipHash, userAgent);
 
-    itensProcessados.push({
-      id: crypto.randomUUID(),
-      produtoId: prod.id,
-      variacaoId: item.variacaoId,
-      produtoNome: prod.nome,
-      tamanho: item.tamanho,
-      cor: item.cor,
-      quantidade: qtd,
-      precoUnitario,
-      custoUnitarioMomento, // RN-01: custo congelado no momento da venda
-      valorDesconto: item.desconto || 0,
-      valorTotal: totalItem - (item.desconto || 0),
+    const [empresa, assinatura] = await Promise.all([
+      EmpresasRepository.obterPorId(usuario.empresaId),
+      AssinaturasRepository.obterPorEmpresa(usuario.empresaId),
+    ]);
+
+    const jwtToken = server.jwt.sign({
+      userId: usuario.id,
+      empresaId: usuario.empresaId,
+      role: usuario.role,
     });
-  }
+    setSessionCookie(reply, jwtToken);
 
-  // Validação de limite de desconto do operador (RN-03, CA-06)
-  const descontoTotal = Number(valorDesconto);
-  const limiteDescontoDono = empresa?.limiteDescontoOperador || 10;
-  const pctDesconto = totalBruto > 0 ? (descontoTotal / totalBruto) * 100 : 0;
+    const { senhaHash: _omit, tentativasFalhasLogin: _t, bloqueadoAte: _b, ...userPublic } = usuario;
 
-  if (request.user.role === 'OPERADOR' && pctDesconto > limiteDescontoDono) {
-    return reply.status(403).send({
-      error: `Desconto de ${pctDesconto.toFixed(1)}% ultrapassa o limite permitido para operadores (${limiteDescontoDono}%). Solicite autorização do Dono.`,
-    });
-  }
-
-  const totalLiquido = Math.max(0, Math.round((totalBruto - descontoTotal) * 100) / 100);
-  const vendaId = crypto.randomUUID();
-
-  const novaVenda: VendaDTO = {
-    id: vendaId,
-    empresaId,
-    usuarioId,
-    clienteId,
-    origem: 'PDV_NATIVO',
-    status: 'CONFIRMADA',
-    valorBruto: Math.round(totalBruto * 100) / 100,
-    valorDesconto: descontoTotal,
-    valorLiquido: totalLiquido,
-    formaPagamento,
-    dataHoraVenda: new Date().toISOString(),
-    itens: itensProcessados,
-  };
-
-  try {
-    await VendasRepository.criar(empresaId, usuarioId, {
-      origem: 'PDV_NATIVO',
-      status: 'CONFIRMADA',
-      valorBruto: novaVenda.valorBruto,
-      valorDesconto: novaVenda.valorDesconto,
-      valorLiquido: novaVenda.valorLiquido,
-      formaPagamento: novaVenda.formaPagamento,
-      itens: novaVenda.itens,
-    });
-  } catch (err: any) {
-    server.log.warn({ event: 'supabase_venda_fallback', message: err.message });
-  }
-
-  db.vendas.set(vendaId, novaVenda);
-
-  // Se foi venda a prazo (fiado / F-18), cria título em contas a receber
-  if (formaPagamento === 'A_PRAZO') {
-    const tituloId = crypto.randomUUID();
-    const titulo: TituloReceberDTO = {
-      id: tituloId,
-      vendaId,
-      empresaId,
-      clienteId: clienteId || 'cliente-avulso',
-      clienteNome: clienteNome || 'Cliente a Prazo',
-      clienteTelefone,
-      valorTotal: totalLiquido,
-      saldoRestante: totalLiquido,
-      dataVenda: new Date().toISOString().substring(0, 10),
-      dataVencimento: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().substring(0, 10),
-      status: 'ABERTO',
-      historicoRecebimentos: [],
+    return {
+      user: userPublic,
+      empresa,
+      assinatura,
+      billingLiveEnabled: isBillingLiveEnabled(),
     };
-    db.titulosReceber.set(tituloId, titulo);
   }
+);
 
-  return reply.status(201).send({
-    sucesso: true,
-    venda: novaVenda,
-    alertasEstoqueInconsistente:
-      alertasEstoqueInconsistente.length > 0
-        ? `Venda confirmada, porém os seguintes itens ficaram com estoque inconsistente/negativo: ${alertasEstoqueInconsistente.join(', ')}`
-        : null,
-  });
+server.post('/api/auth/logout', async (_request, reply) => {
+  reply.clearCookie(SESSION_COOKIE_NAME, { path: '/' });
+  return { sucesso: true };
 });
 
-// Cancelamento de Venda (CA-07, CA-08)
-server.post('/api/pdv/cancelar', { preHandler: [authenticate] }, async (request, reply) => {
-  if (request.user.role !== 'DONO') {
-    return reply.status(403).send({ error: 'Apenas o Dono pode cancelar vendas já confirmadas.' });
+server.get('/api/auth/me', { preHandler: [authenticate] }, async (request, reply) => {
+  const { userId, empresaId } = request.user;
+  const [usuario, empresa, assinatura] = await Promise.all([
+    UsuariosRepository.obterPorIdComHash(empresaId, userId),
+    EmpresasRepository.obterPorId(empresaId),
+    AssinaturasRepository.obterPorEmpresa(empresaId),
+  ]);
+
+  if (!usuario || !usuario.ativo || !empresa) {
+    reply.clearCookie(SESSION_COOKIE_NAME, { path: '/' });
+    return reply.status(401).send({ error: 'Sessão inválida ou usuário inativo.' });
   }
 
-  const { vendaId, motivo } = request.body as any;
-  const venda = db.vendas.get(vendaId);
-
-  if (!venda || venda.empresaId !== request.user.empresaId) {
-    return reply.status(404).send({ error: 'Venda não encontrada.' });
-  }
-
-  if (venda.status === 'CANCELADA') {
-    return reply.status(400).send({ error: 'Esta venda já está cancelada.' });
-  }
-
-  // Estorna estoque dos itens
-  if (venda.itens) {
-    for (const item of venda.itens) {
-      const prod = db.produtos.get(item.produtoId);
-      if (prod) {
-        if (item.variacaoId && prod.variacoes) {
-          const varItem = prod.variacoes.find((v) => v.id === item.variacaoId);
-          if (varItem) varItem.estoqueAtual += item.quantidade;
-        } else {
-          prod.estoqueAtual += item.quantidade;
-        }
-      }
-    }
-  }
-
-  venda.status = 'CANCELADA';
-  venda.motivoCancelamento = motivo || 'Cancelada pelo proprietário';
-
-  // Se havia título em contas a receber, cancela também
-  for (const t of db.titulosReceber.values()) {
-    if (t.vendaId === vendaId) {
-      db.titulosReceber.delete(t.id);
-      break;
-    }
-  }
-
-  return { sucesso: true, mensagem: 'Venda cancelada e estoque devolvido com sucesso.' };
-});
-
-// -------------------------------------------------------------
-// ONDA 2: RELATÓRIO "DADOS PARA EMISSÃO" (F-09)
-// -------------------------------------------------------------
-
-server.get('/api/relatorios/dados-emissao', { preHandler: [authenticate] }, async (request) => {
-  const empresaId = request.user.empresaId;
-  const hoje = new Date().toISOString().substring(0, 10);
-
-  const vendasConfirmadas: VendaDTO[] = [];
-  for (const v of db.vendas.values()) {
-    if (v.empresaId === empresaId && v.status === 'CONFIRMADA') {
-      // CA-06: Operador vê apenas as vendas do dia
-      if (request.user.role === 'OPERADOR') {
-        if (v.dataHoraVenda.startsWith(hoje)) {
-          vendasConfirmadas.push(v);
-        }
-      } else {
-        vendasConfirmadas.push(v);
-      }
-    }
-  }
+  const { senhaHash: _omit, tentativasFalhasLogin: _t, bloqueadoAte: _b, ...userPublic } = usuario;
 
   return {
-    avisoLegal: 'Relatório gerencial. Não é documento fiscal e não substitui a nota fiscal.',
-    totalVendas: vendasConfirmadas.length,
-    vendas: vendasConfirmadas,
+    user: userPublic,
+    empresa,
+    assinatura,
+    billingLiveEnabled: isBillingLiveEnabled(),
+    emailProviderConfigured: isEmailProviderConfigured(),
   };
 });
 
-// -------------------------------------------------------------
-// ONDA 2: TROCAS E DEVOLUÇÕES (F-28)
-// -------------------------------------------------------------
+server.post('/api/auth/verify-email', async (request, reply) => {
+  const { token } = (request.body || {}) as { token?: string };
+  if (!token) return reply.status(400).send({ error: 'Token ausente.' });
+  const ok = await UsuariosRepository.consumirTokenVerificacaoEmail(token);
+  if (!ok) return reply.status(400).send({ error: 'Link inválido ou expirado.' });
+  return { sucesso: true, mensagem: 'E-mail confirmado com sucesso.' };
+});
 
-server.post('/api/vendas/:id/devolver', { preHandler: [authenticate] }, async (request, reply) => {
-  if (request.user.role !== 'DONO') {
-    return reply.status(403).send({ error: 'Apenas o Dono pode registrar devoluções.' });
+server.post(
+  '/api/auth/resend-verification',
+  { config: { rateLimit: { max: 5, timeWindow: '15 minutes' } } },
+  async (request) => {
+    const { email } = (request.body || {}) as { email?: string };
+    if (email) {
+      const usuario = await UsuariosRepository.buscarPorEmail(email);
+      if (usuario && !usuario.emailConfirmado) {
+        const [empresa, assinatura, tokenVerificacao] = await Promise.all([
+          EmpresasRepository.obterPorId(usuario.empresaId),
+          AssinaturasRepository.obterPorEmpresa(usuario.empresaId),
+          UsuariosRepository.criarTokenAutenticacao(usuario.empresaId, usuario.id, 'VERIFICACAO_EMAIL', 24 * 60),
+        ]);
+        if (empresa) {
+          await EmailService.enviarBoasVindasEConfirmacao({
+            email: usuario.email,
+            nome: usuario.nome,
+            nomeFantasia: empresa.nomeFantasia,
+            codigoAcesso: empresa.codigoAcesso || '',
+            tokenVerificacao,
+            trialFimIso: assinatura?.trialFim || new Date().toISOString(),
+          });
+        }
+      }
+    }
+    return {
+      sucesso: true,
+      mensagem: 'Se o e-mail estiver cadastrado, enviamos um novo link de confirmação.',
+    };
   }
+);
 
-  const { id } = request.params as any;
-  const { itensDevolvidos, motivo, formaEstorno } = request.body as any;
-
-  const venda = db.vendas.get(id);
-  if (!venda || venda.empresaId !== request.user.empresaId) {
-    return reply.status(404).send({ error: 'Venda não encontrada.' });
+server.post(
+  '/api/auth/forgot-password',
+  { config: { rateLimit: { max: 5, timeWindow: '15 minutes' } } },
+  async (request) => {
+    const { email } = (request.body || {}) as { email?: string };
+    if (email) {
+      const usuario = await UsuariosRepository.buscarPorEmail(email);
+      if (usuario && usuario.role === 'DONO') {
+        const tokenReset = await UsuariosRepository.criarTokenAutenticacao(
+          usuario.empresaId,
+          usuario.id,
+          'RESET_SENHA',
+          30
+        );
+        await EmailService.enviarResetSenha({
+          email: usuario.email,
+          nome: usuario.nome,
+          tokenReset,
+        });
+      }
+    }
+    return {
+      sucesso: true,
+      mensagem: 'Se o e-mail informado estiver vinculado a uma conta ativa, enviaremos as instruções de redefinição.',
+    };
   }
+);
 
-  let totalEstornado = 0;
-  const itensDevolucaoProcessados: any[] = [];
+server.post('/api/auth/reset-password', async (request, reply) => {
+  const { token, novaSenha } = (request.body || {}) as { token?: string; novaSenha?: string };
+  if (!token || !novaSenha || novaSenha.length < 6) {
+    return reply.status(400).send({ error: 'Token e nova senha (mínimo 6 caracteres) são obrigatórios.' });
+  }
+  const ok = await UsuariosRepository.consumirTokenResetSenha(token, novaSenha);
+  if (!ok) {
+    return reply.status(400).send({ error: 'Link de redefinição inválido ou expirado.' });
+  }
+  return { sucesso: true, mensagem: 'Senha redefinida com sucesso.' };
+});
 
-  for (const devItem of itensDevolvidos) {
-    const itemOriginal = venda.itens?.find((i) => i.id === devItem.itemId);
-    if (!itemOriginal) continue;
+// -------------------------------------------------------------
+// CONFIGURAÇÕES DA EMPRESA E GESTÃO DE OPERADORES
+// -------------------------------------------------------------
 
-    const qtdDev = Number(devItem.quantidade);
-    if (qtdDev <= 0 || qtdDev > itemOriginal.quantidade) {
-      return reply.status(400).send({ error: `Quantidade devolvida inválida para ${itemOriginal.produtoNome}` });
+server.get(
+  '/api/empresa',
+  { preHandler: [authenticate, requireSubscriptionFeature('DASHBOARD_ESSENCIAL')] },
+  async (request, reply) => {
+    const empresa = await EmpresasRepository.obterPorId(request.user.empresaId);
+    if (!empresa) return reply.status(404).send({ error: 'Empresa não encontrada.' });
+    return empresa;
+  }
+);
+
+server.put(
+  '/api/empresa',
+  { preHandler: [authenticate, requireSubscriptionFeature('DASHBOARD_ESSENCIAL')] },
+  async (request, reply) => {
+    if (request.user.role !== 'DONO') {
+      return reply.status(403).send({ error: 'Apenas o Dono pode alterar dados da empresa.' });
+    }
+    try {
+      const atualizada = await EmpresasRepository.atualizarOperacao(
+        request.user.empresaId,
+        request.body as any
+      );
+      return atualizada;
+    } catch (err: any) {
+      return reply.status(400).send({ error: err.message });
+    }
+  }
+);
+
+server.get(
+  '/api/operadores',
+  { preHandler: [authenticate, requireSubscriptionFeature('OPERADORES')] },
+  async (request, reply) => {
+    if (request.user.role !== 'DONO') {
+      return reply.status(403).send({ error: 'Acesso restrito ao Dono.' });
+    }
+    return UsuariosRepository.listarOperadores(request.user.empresaId);
+  }
+);
+
+server.post(
+  '/api/operadores',
+  { preHandler: [authenticate, requireSubscriptionFeature('OPERADORES')] },
+  async (request, reply) => {
+    if (request.user.role !== 'DONO') {
+      return reply.status(403).send({ error: 'Apenas o Dono pode cadastrar operadores.' });
     }
 
-    const valorEstornoItem = Math.round(qtdDev * itemOriginal.precoUnitario * 100) / 100;
-    totalEstornado += valorEstornoItem;
+    const { nome, username, senha } = (request.body || {}) as {
+      nome?: string;
+      username?: string;
+      senha?: string;
+    };
+    if (!nome || !username || !senha || senha.length < 4) {
+      return reply.status(400).send({ error: 'Informe nome, usuário e senha (mínimo 4 caracteres).' });
+    }
 
-    // Retorno ao estoque da variação ou produto (CA-01)
-    const prod = db.produtos.get(itemOriginal.produtoId);
-    if (prod) {
-      if (itemOriginal.variacaoId && prod.variacoes) {
-        const v = prod.variacoes.find((v) => v.id === itemOriginal.variacaoId);
-        if (v) v.estoqueAtual += qtdDev;
-      } else {
-        prod.estoqueAtual += qtdDev;
+    const assinatura = await AssinaturasRepository.obterPorEmpresa(request.user.empresaId);
+    const avaliacao = avaliarAcessoAssinatura(assinatura);
+    if (avaliacao.limiteOperadores !== null) {
+      const ativos = await UsuariosRepository.contarOperadoresAtivos(request.user.empresaId);
+      if (ativos >= avaliacao.limiteOperadores) {
+        return reply.status(403).send({
+          error: `Seu plano atual permite no máximo ${avaliacao.limiteOperadores} operador(es) ativo(s). Faça upgrade para adicionar mais operadores.`,
+          code: 'PLAN_UPGRADE_REQUIRED',
+          planoAtual: assinatura?.plano,
+          planoMinimo: assinatura?.plano === 'ESSENCIAL' ? 'PROFISSIONAL' : 'ENTERPRISE',
+        });
       }
     }
 
-    itensDevolucaoProcessados.push({
-      itemId: itemOriginal.id,
-      produtoId: itemOriginal.produtoId,
-      variacaoId: itemOriginal.variacaoId,
-      produtoNome: itemOriginal.produtoNome,
-      tamanho: itemOriginal.tamanho,
-      cor: itemOriginal.cor,
-      quantidadeDevolvida: qtdDev,
-      precoUnitario: itemOriginal.precoUnitario,
-      custoUnitarioEstorno: itemOriginal.custoUnitarioMomento,
-      valorTotalDevolvido: valorEstornoItem,
+    try {
+      const novo = await UsuariosRepository.criarOperador(request.user.empresaId, {
+        nome,
+        username,
+        senha,
+      });
+      return reply.status(201).send(novo);
+    } catch (err: any) {
+      return reply.status(400).send({ error: err.message || 'Erro ao criar operador.' });
+    }
+  }
+);
+
+server.put(
+  '/api/operadores/:id',
+  { preHandler: [authenticate, requireSubscriptionFeature('OPERADORES')] },
+  async (request, reply) => {
+    if (request.user.role !== 'DONO') {
+      return reply.status(403).send({ error: 'Apenas o Dono pode gerenciar operadores.' });
+    }
+    const { id } = request.params as { id: string };
+    try {
+      const atualizado = await UsuariosRepository.atualizarOperador(
+        request.user.empresaId,
+        id,
+        request.body as any
+      );
+      return atualizado;
+    } catch (err: any) {
+      return reply.status(400).send({ error: err.message });
+    }
+  }
+);
+
+// -------------------------------------------------------------
+// PRODUTOS & ESTOQUE (100% PostgreSQL + RLS)
+// -------------------------------------------------------------
+
+server.get(
+  '/api/produtos',
+  { preHandler: [authenticate, requireSubscriptionFeature('PRODUTOS_ESTOQUE')] },
+  async (request) => {
+    const produtos = await ProdutosRepository.listar(request.user.empresaId);
+    if (request.user.role === 'OPERADOR') {
+      return produtos.map((p) => ({
+        ...p,
+        custoUnitario: 0,
+        variacoes: p.variacoes?.map((v) => ({ ...v, custoEfetivo: 0 })),
+      }));
+    }
+    return produtos;
+  }
+);
+
+server.post(
+  '/api/produtos',
+  { preHandler: [authenticate, requireSubscriptionFeature('PRODUTOS_ESTOQUE')] },
+  async (request, reply) => {
+    if (request.user.role !== 'DONO') {
+      return reply.status(403).send({ error: 'Apenas o Dono pode cadastrar novos produtos.' });
+    }
+    try {
+      const criado = await ProdutosRepository.criar(request.user.empresaId, request.body as any);
+      return reply.status(201).send(criado);
+    } catch (err: any) {
+      return reply.status(400).send({ error: err.message || 'Erro ao salvar produto.' });
+    }
+  }
+);
+
+server.post(
+  '/api/produtos/:id/repor',
+  { preHandler: [authenticate, requireSubscriptionFeature('PRODUTOS_ESTOQUE')] },
+  async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const { quantidade, variacaoId, motivo } = (request.body || {}) as {
+      quantidade: number;
+      variacaoId?: string;
+      motivo?: string;
+    };
+    try {
+      const res = await ProdutosRepository.reporEstoque(
+        request.user.empresaId,
+        request.user.userId,
+        id,
+        Number(quantidade),
+        variacaoId,
+        motivo
+      );
+      return res;
+    } catch (err: any) {
+      return reply.status(400).send({ error: err.message });
+    }
+  }
+);
+
+server.delete(
+  '/api/produtos/:id',
+  { preHandler: [authenticate, requireSubscriptionFeature('PRODUTOS_ESTOQUE')] },
+  async (request, reply) => {
+    if (request.user.role !== 'DONO') {
+      return reply.status(403).send({ error: 'Apenas usuários DONO podem arquivar produtos.' });
+    }
+    const { id } = request.params as { id: string };
+    await ProdutosRepository.softDelete(request.user.empresaId, id);
+    await AuditoriaRepository.registrar({
+      empresaId: request.user.empresaId,
+      usuarioId: request.user.userId,
+      acao: 'SOFT_DELETE_PRODUTO',
+      tabelaAfetada: 'produtos',
+      registroId: id,
+      detalhes: 'Produto arquivado via Soft Delete com preservação do histórico.',
     });
+    return {
+      sucesso: true,
+      operacao: 'SOFT_DELETE',
+      mensagem: 'Produto inativado com sucesso (Soft Delete). Todo o histórico de vendas foi mantido.',
+    };
   }
-
-  const devolucaoId = crypto.randomUUID();
-  const novaDevolucao: DevolucaoDTO = {
-    id: devolucaoId,
-    vendaIdOriginal: id,
-    empresaId: request.user.empresaId,
-    usuarioId: request.user.userId,
-    motivo: motivo || 'Devolução no balcão',
-    valorTotalEstornado: Math.round(totalEstornado * 100) / 100,
-    formaEstorno: formaEstorno || 'DINHEIRO',
-    dataHora: new Date().toISOString(),
-    itens: itensDevolucaoProcessados,
-  };
-
-  db.devolucoes.set(devolucaoId, novaDevolucao);
-
-  return {
-    sucesso: true,
-    devolucao: novaDevolucao,
-    mensagem: 'Devolução registrada, mercadoria retornada ao estoque e valor estornado.',
-  };
-});
+);
 
 // -------------------------------------------------------------
-// ONDA 2: FECHAMENTO DE CAIXA DO DIA (F-13)
+// PDV NATIVO & VENDAS
 // -------------------------------------------------------------
 
-server.post('/api/caixa/fechamento', { preHandler: [authenticate] }, async (request) => {
-  const empresaId = request.user.empresaId;
-  const { fundoTrocoInformado, dinheiroContado, observacoes } = request.body as any;
-
-  const hoje = new Date().toISOString().substring(0, 10);
-  let totalDinheiro = 0;
-  let totalPix = 0;
-  let totalDebito = 0;
-  let totalCredito = 0;
-  let totalPrazo = 0;
-  let totalDescontos = 0;
-  let totalCancelamentos = 0;
-  let numVendas = 0;
-
-  for (const v of db.vendas.values()) {
-    if (v.empresaId === empresaId && v.dataHoraVenda.startsWith(hoje)) {
-      if (v.status === 'CONFIRMADA') {
-        numVendas++;
-        totalDescontos += v.valorDesconto;
-        if (v.formaPagamento === 'DINHEIRO') totalDinheiro += v.valorLiquido;
-        if (v.formaPagamento === 'PIX') totalPix += v.valorLiquido;
-        if (v.formaPagamento === 'DEBITO') totalDebito += v.valorLiquido;
-        if (v.formaPagamento === 'CREDITO') totalCredito += v.valorLiquido;
-        if (v.formaPagamento === 'A_PRAZO') totalPrazo += v.valorLiquido;
-      } else if (v.status === 'CANCELADA') {
-        totalCancelamentos += v.valorLiquido;
-      }
+server.get(
+  '/api/vendas',
+  { preHandler: [authenticate, requireSubscriptionFeature('PDV')] },
+  async (request) => {
+    const vendas = await VendasRepository.listar(request.user.empresaId);
+    if (request.user.role === 'OPERADOR') {
+      const hoje = new Date().toISOString().substring(0, 10);
+      return vendas.filter((v) => v.dataHoraVenda.startsWith(hoje));
     }
+    return vendas;
   }
+);
 
-  const fundoTroco = Number(fundoTrocoInformado || 0);
-  const contado = Number(dinheiroContado || 0);
-  const dinheiroEsperado = Math.round((fundoTroco + totalDinheiro) * 100) / 100;
-  const diferencaQuebra = Math.round((contado - dinheiroEsperado) * 100) / 100;
-
-  const fechamentoId = crypto.randomUUID();
-  const fechamento: FechamentoCaixaDTO = {
-    id: fechamentoId,
-    empresaId,
-    usuarioId: request.user.userId,
-    usuarioNome: request.user.role === 'DONO' ? 'Carlos Dono' : 'Mariana Operadora',
-    dataFechamento: hoje,
-    fundoTrocoInformado: fundoTroco,
-    totalVendasDinheiro: Math.round(totalDinheiro * 100) / 100,
-    totalVendasPix: Math.round(totalPix * 100) / 100,
-    totalVendasDebito: Math.round(totalDebito * 100) / 100,
-    totalVendasCredito: Math.round(totalCredito * 100) / 100,
-    totalVendasPrazo: Math.round(totalPrazo * 100) / 100,
-    totalSaidasDinheiro: 0,
-    totalCancelamentos: Math.round(totalCancelamentos * 100) / 100,
-    totalDescontos: Math.round(totalDescontos * 100) / 100,
-    numeroVendas: numVendas,
-    dinheiroEsperado,
-    dinheiroContado: contado,
-    diferencaQuebra,
-    observacoes,
-    status: 'FECHADO',
-    createdAt: new Date().toISOString(),
-  };
-
-  db.fechamentos.set(fechamentoId, fechamento);
-  return { sucesso: true, fechamento };
-});
-
-// -------------------------------------------------------------
-// ONDA 3: ENTRADA DE ESTOQUE POR XML DE NF-E (F-16)
-// -------------------------------------------------------------
-
-server.post('/api/nfe/importar', { preHandler: [authenticate] }, async (request, reply) => {
-  if (request.user.role !== 'DONO') {
-    return reply.status(403).send({ error: 'Apenas o Dono pode dar entrada de mercadorias por XML de NF-e.' });
-  }
-
-  const file = await request.file();
-  if (!file) {
-    return reply.status(400).send({ error: 'Arquivo XML da NF-e não enviado.' });
-  }
-
-  const buffer = await file.toBuffer();
-  const xmlConteudo = buffer.toString('utf-8');
-
-  try {
-    const dadosNfe = extrairDadosNfeXml(xmlConteudo);
-
-    // CA-03: Recusa duplicar mesma chave de acesso
-    if (db.nfeChavesImportadas.has(dadosNfe.chaveAcesso)) {
-      return reply.status(400).send({ error: `Esta NF-e (Chave ${dadosNfe.chaveAcesso}) já foi importada anteriormente.` });
-    }
-
-    db.nfeChavesImportadas.add(dadosNfe.chaveAcesso);
-
-    // Atualiza estoque e novo custo de reposição dos produtos vinculados por EAN/Código (S5, CA-02)
+server.post(
+  '/api/pdv/vender',
+  { preHandler: [authenticate, requireSubscriptionFeature('PDV')] },
+  async (request, reply) => {
     const empresaId = request.user.empresaId;
-    let itensAtualizados = 0;
+    const usuarioId = request.user.userId;
+    const body = request.body as any;
+    const { itens, formaPagamento, clienteId, clienteNome, clienteTelefone, valorDesconto = 0 } = body;
 
-    for (const itemXml of dadosNfe.itens) {
-      for (const p of db.produtos.values()) {
-        if (p.empresaId === empresaId) {
-          const matchEan = itemXml.codigoBarrasEan && p.codigoBarras === itemXml.codigoBarrasEan;
-          const matchNome = p.nome.toLowerCase() === itemXml.descricao.toLowerCase();
+    if (!itens || itens.length === 0) {
+      return reply.status(400).send({ error: 'A venda deve conter pelo menos um item.' });
+    }
+    if (!formaPagamento) {
+      return reply.status(400).send({ error: 'Selecione uma forma de pagamento.' });
+    }
+    if (formaPagamento === 'A_PRAZO' && !clienteNome) {
+      return reply.status(400).send({ error: 'Venda a prazo (fiado) exige identificação do cliente.' });
+    }
 
-          if (matchEan || matchNome) {
-            p.estoqueAtual += itemXml.quantidade;
-            p.custoUnitario = itemXml.valorUnitarioCusto; // S5: último custo de entrada
-            itensAtualizados++;
-            break;
+    const [empresa, produtos] = await Promise.all([
+      EmpresasRepository.obterPorId(empresaId),
+      ProdutosRepository.listar(empresaId),
+    ]);
+
+    let totalBrutoDecimal = new Decimal(0);
+    const itensProcessados: any[] = [];
+    const alertasEstoqueInconsistente: string[] = [];
+
+    for (const item of itens) {
+      const prod = produtos.find((p) => p.id === item.produtoId);
+      if (!prod) {
+        return reply.status(400).send({ error: `Produto não encontrado: ${item.produtoId}` });
+      }
+      const qtd = Number(item.quantidade);
+      if (qtd <= 0) {
+        return reply.status(400).send({ error: `Quantidade inválida para ${prod.nome}` });
+      }
+
+      let precoUnitario = prod.precoVenda;
+      let custoUnitarioMomento = prod.custoUnitario;
+
+      if (item.variacaoId && prod.variacoes) {
+        const varItem = prod.variacoes.find((v) => v.id === item.variacaoId);
+        if (varItem) {
+          if (varItem.precoEfetivo) precoUnitario = varItem.precoEfetivo;
+          if (varItem.custoEfetivo) custoUnitarioMomento = varItem.custoEfetivo;
+          if (varItem.estoqueAtual < qtd) {
+            alertasEstoqueInconsistente.push(`${prod.nome} (${varItem.tamanho} - ${varItem.cor})`);
           }
         }
+      } else if (prod.estoqueAtual < qtd) {
+        alertasEstoqueInconsistente.push(prod.nome);
       }
-    }
 
-    // CA-06: Gera contas a pagar para os vencimentos do XML
-    for (const dup of dadosNfe.duplicatas) {
-      const despesaId = crypto.randomUUID();
-      db.despesas.set(despesaId, {
-        id: despesaId,
-        empresaId,
-        descricao: `Compra Mercadoria NF ${dadosNfe.numeroNfe} - ${dadosNfe.razaoSocialEmitente}`,
-        tipo: 'FIXA',
-        categoria: 'MERCADORIA',
-        valor: dup.valor,
-        dataCompetencia: dadosNfe.dataEmissao,
-        dataVencimento: dup.dataVencimento,
-        status: 'PENDENTE',
-        createdAt: new Date().toISOString(),
+      const { valorBrutoItem, valorLiquidoItem } = calcularTotalItemVenda(
+        qtd,
+        precoUnitario,
+        item.desconto || 0
+      );
+      totalBrutoDecimal = totalBrutoDecimal.plus(valorBrutoItem);
+
+      itensProcessados.push({
+        produtoId: prod.id,
+        variacaoId: item.variacaoId,
+        produtoNome: prod.nome,
+        tamanho: item.tamanho,
+        cor: item.cor,
+        quantidade: qtd,
+        precoUnitario: roundCurrency(precoUnitario),
+        custoUnitarioMomento: roundCurrency(custoUnitarioMomento),
+        valorDesconto: roundCurrency(item.desconto || 0),
+        valorTotal: valorLiquidoItem,
       });
     }
 
-    return {
-      sucesso: true,
-      nfe: dadosNfe,
-      itensAtualizadosNoCatalogo: itensAtualizados,
-      contasAPagarGeradas: dadosNfe.duplicatas.length,
-    };
-  } catch (err: any) {
-    return reply.status(400).send({ error: err.message || 'Erro ao processar XML de NF-e.' });
-  }
-});
+    const descontoTotalDecimal = new Decimal(valorDesconto || 0);
+    validarValorReceita(descontoTotalDecimal);
+    const limiteDescontoDono = new Decimal(empresa?.limiteDescontoOperador ?? 10);
+    const pctDesconto = totalBrutoDecimal.gt(0)
+      ? descontoTotalDecimal.dividedBy(totalBrutoDecimal).times(100)
+      : new Decimal(0);
 
-// -------------------------------------------------------------
-// ONDA 3: CONTAS A RECEBER / FIADO (F-18)
-// -------------------------------------------------------------
+    if (request.user.role === 'OPERADOR' && pctDesconto.gt(limiteDescontoDono)) {
+      return reply.status(403).send({
+        error: `Desconto de ${pctDesconto.toFixed(1)}% ultrapassa o limite permitido para operadores (${limiteDescontoDono.toNumber()}%).`,
+      });
+    }
 
-server.get('/api/contas-receber', { preHandler: [authenticate] }, async (request, reply) => {
-  if (request.user.role !== 'DONO') {
-    return reply.status(403).send({ error: 'Acesso restrito ao Dono.' });
-  }
+    const totalBruto = roundCurrency(totalBrutoDecimal);
+    const descontoTotal = roundCurrency(descontoTotalDecimal);
+    const totalLiquido = roundCurrency(Decimal.max(0, totalBrutoDecimal.minus(descontoTotalDecimal)));
 
-  const empresaId = request.user.empresaId;
-  const titulos = Array.from(db.titulosReceber.values()).filter((t) => t.empresaId === empresaId);
-  return titulos;
-});
-
-server.post('/api/contas-receber/:id/baixar', { preHandler: [authenticate] }, async (request, reply) => {
-  if (request.user.role !== 'DONO') {
-    return reply.status(403).send({ error: 'Apenas o Dono pode registrar recebimento de fiado.' });
-  }
-
-  const { id } = request.params as any;
-  const { valorRecebido, formaPagamento } = request.body as any;
-
-  const titulo = db.titulosReceber.get(id);
-  if (!titulo || titulo.empresaId !== request.user.empresaId) {
-    return reply.status(404).send({ error: 'Título não encontrado.' });
-  }
-
-  const valor = Number(valorRecebido);
-  if (valor <= 0 || valor > titulo.saldoRestante) {
-    return reply.status(400).send({ error: `Valor de recebimento inválido: R$ ${valor}. Saldo devedor: R$ ${titulo.saldoRestante}` });
-  }
-
-  titulo.saldoRestante = Math.round((titulo.saldoRestante - valor) * 100) / 100;
-  titulo.status = titulo.saldoRestante === 0 ? 'PAGO_TOTAL' : 'PAGO_PARCIAL';
-  titulo.historicoRecebimentos.push({
-    data: new Date().toISOString(),
-    valor,
-    formaPagamento: formaPagamento || 'DINHEIRO',
-    usuarioId: request.user.userId,
-  });
-
-  return { sucesso: true, titulo, mensagem: 'Recebimento registrado com sucesso e adicionado ao fluxo de caixa de hoje.' };
-});
-
-// -------------------------------------------------------------
-// ONDA 3: SINCRONIZAÇÃO OFFLINE DO PDV (F-27)
-// -------------------------------------------------------------
-
-server.post('/api/pdv/sync-offline', { preHandler: [authenticate] }, async (request) => {
-  const { vendasOffline } = request.body as any;
-  const empresaId = request.user.empresaId;
-  const usuarioId = request.user.userId;
-
-  let sincronizadas = 0;
-  for (const item of (vendasOffline || [])) {
-    const vendaId = item.clientId || crypto.randomUUID();
-    // Idempotência: não duplica venda já inserida
-    if (db.vendas.has(vendaId)) continue;
-
-    const novaVenda: VendaDTO = {
-      id: vendaId,
-      empresaId,
-      usuarioId,
+    const vendaSalva = await VendasRepository.criar(empresaId, usuarioId, {
+      clienteId: clienteId || undefined,
+      clienteNome: clienteNome || undefined,
+      clienteTelefone: clienteTelefone || undefined,
       origem: 'PDV_NATIVO',
       status: 'CONFIRMADA',
-      valorBruto: item.venda.valorBruto,
-      valorDesconto: item.venda.valorDesconto || 0,
-      valorLiquido: item.venda.valorLiquido,
-      formaPagamento: item.venda.formaPagamento,
-      dataHoraVenda: item.dataHoraLocal,
-      itens: item.venda.itens,
-    };
+      valorBruto: totalBruto,
+      valorDesconto: descontoTotal,
+      valorLiquido: totalLiquido,
+      formaPagamento,
+      itens: itensProcessados,
+    });
 
-    db.vendas.set(vendaId, novaVenda);
-    sincronizadas++;
+    return reply.status(201).send({
+      sucesso: true,
+      venda: vendaSalva,
+      alertasEstoqueInconsistente:
+        alertasEstoqueInconsistente.length > 0
+          ? `Venda confirmada, porém os seguintes itens ficaram com estoque inconsistente/negativo: ${alertasEstoqueInconsistente.join(', ')}`
+          : null,
+    });
   }
+);
 
-  return { sucesso: true, sincronizadas };
-});
-
-// -------------------------------------------------------------
-// SALVAGUARDA CONTRA EXCLUSÃO DESTRUTIVA (REGRA 1) & SOFT DELETE
-// -------------------------------------------------------------
-
-// 1. Soft Delete de Produtos (Inativação e Arquivamento Seguro)
-server.delete('/api/produtos/:id', { preHandler: [authenticate] }, async (request, reply) => {
-  if (request.user.role !== 'DONO') {
-    return reply.status(403).send({ error: 'Apenas usuários DONO podem excluir produtos.' });
-  }
-
-  const { id } = request.params as { id: string };
-  const empresaId = request.user.empresaId;
-  const produto = db.produtos.get(id);
-
-  if (!produto || produto.empresaId !== empresaId || produto.deletedAt) {
-    return reply.status(404).send({ error: 'Produto não encontrado.' });
-  }
-
-  // Soft Delete universal: preserva histórico fiscal, vendas e movimentações
-  try {
-    await ProdutosRepository.softDelete(empresaId, id);
-  } catch (err: any) {
-    server.log.warn({ event: 'supabase_soft_delete_produto_fallback', message: err.message });
-  }
-
-  produto.ativo = false;
-  produto.isDeleted = true;
-  produto.deletedAt = new Date().toISOString();
-  db.produtos.set(id, produto);
-
-  db.auditoria.push({
-    id: crypto.randomUUID(),
-    empresaId,
-    usuarioId: request.user.userId,
-    acao: 'SOFT_DELETE_PRODUTO',
-    tabelaAfetada: 'produtos',
-    registroId: id,
-    detalhes: `Produto "${produto.nome}" inativado com preservação de histórico.`,
-    createdAt: new Date().toISOString(),
-  });
-
-  return {
-    sucesso: true,
-    operacao: 'SOFT_DELETE',
-    mensagem: `Produto "${produto.nome}" inativado com sucesso (Soft Delete). Todo o histórico de vendas foi mantido.`,
-  };
-});
-
-// 2. Soft Delete de Despesas
-server.delete('/api/despesas/:id', { preHandler: [authenticate] }, async (request, reply) => {
-  if (request.user.role !== 'DONO') {
-    return reply.status(403).send({ error: 'Acesso restrito ao Dono.' });
-  }
-
-  const { id } = request.params as { id: string };
-  const empresaId = request.user.empresaId;
-  const despesa = db.despesas.get(id);
-
-  if (!despesa || despesa.empresaId !== empresaId || despesa.deletedAt) {
-    return reply.status(404).send({ error: 'Despesa não encontrada.' });
-  }
-
-  try {
-    await DespesasRepository.softDelete(empresaId, id);
-  } catch (err: any) {
-    server.log.warn({ event: 'supabase_soft_delete_despesa_fallback', message: err.message });
-  }
-
-  despesa.isDeleted = true;
-  despesa.deletedAt = new Date().toISOString();
-  db.despesas.set(id, despesa);
-
-  db.auditoria.push({
-    id: crypto.randomUUID(),
-    empresaId,
-    usuarioId: request.user.userId,
-    acao: 'SOFT_DELETE_DESPESA',
-    tabelaAfetada: 'despesas',
-    registroId: id,
-    detalhes: `Despesa "${despesa.descricao}" (${formatBRL(despesa.valor)}) arquivada via Soft Delete.`,
-    createdAt: new Date().toISOString(),
-  });
-
-  return {
-    sucesso: true,
-    operacao: 'SOFT_DELETE',
-    mensagem: `Despesa "${despesa.descricao}" arquivada com sucesso (Soft Delete).`,
-  };
-});
-
-// 3. Protocolo de Salvaguarda Destrutiva — Solicitação de Desafio (Regra 1: 3 Etapas Consecutivas)
-server.post('/api/security/destructive-action/challenge', { preHandler: [authenticate] }, async (request, reply) => {
-  if (request.user.role !== 'DONO') {
-    return reply.status(403).send({ error: 'Operações destrutivas exigem privilégio exclusivo de DONO.' });
-  }
-
-  const parsed = challengeRequestSchema.safeParse(request.body);
-  if (!parsed.success) {
-    return reply.status(400).send({ error: parsed.error.issues[0].message });
-  }
-
-  const { recurso, recursoId } = parsed.data;
-  const empresaId = request.user.empresaId;
-
-  let descricaoRecurso = `${recurso} (${recursoId})`;
-  let registrosVinculados = 0;
-
-  if (recurso === 'PRODUTO') {
-    const p = db.produtos.get(recursoId);
-    if (!p || p.empresaId !== empresaId) {
-      return reply.status(404).send({ error: 'Produto não encontrado.' });
+server.post(
+  '/api/pdv/cancelar',
+  { preHandler: [authenticate, requireSubscriptionFeature('PDV')] },
+  async (request, reply) => {
+    if (request.user.role !== 'DONO') {
+      return reply.status(403).send({ error: 'Apenas o Dono pode cancelar vendas confirmadas.' });
     }
-    descricaoRecurso = `Produto: ${p.nome}`;
-    for (const v of db.vendas.values()) {
-      if (v.empresaId === empresaId && v.itens?.some((i) => i.produtoId === recursoId)) {
-        registrosVinculados++;
+    const { vendaId, motivo } = (request.body || {}) as { vendaId?: string; motivo?: string };
+    if (!vendaId) return reply.status(400).send({ error: 'Informe o identificador da venda.' });
+    try {
+      await VendasRepository.cancelar(
+        request.user.empresaId,
+        request.user.userId,
+        vendaId,
+        motivo || 'Cancelada pelo proprietário'
+      );
+      return { sucesso: true, mensagem: 'Venda cancelada e estoque devolvido com sucesso.' };
+    } catch (err: any) {
+      return reply.status(400).send({ error: err.message });
+    }
+  }
+);
+
+server.post(
+  '/api/pdv/sync-offline',
+  { preHandler: [authenticate, requireSubscriptionFeature('PDV')] },
+  async (request) => {
+    const { vendasOffline } = (request.body || {}) as { vendasOffline?: any[] };
+    let sincronizadas = 0;
+    for (const item of vendasOffline || []) {
+      try {
+        await VendasRepository.criar(request.user.empresaId, request.user.userId, {
+          origem: 'PDV_NATIVO',
+          status: 'CONFIRMADA',
+          valorBruto: item.venda.valorBruto,
+          valorDesconto: item.venda.valorDesconto || 0,
+          valorLiquido: item.venda.valorLiquido,
+          formaPagamento: item.venda.formaPagamento,
+          itens: item.venda.itens || [],
+        });
+        sincronizadas++;
+      } catch {
+        // Ignora item duplicado ou inválido individualmente
       }
     }
-  } else if (recurso === 'DESPESA') {
-    const d = db.despesas.get(recursoId);
-    if (!d || d.empresaId !== empresaId) {
-      return reply.status(404).send({ error: 'Despesa não encontrada.' });
+    return { sucesso: true, sincronizadas };
+  }
+);
+
+// -------------------------------------------------------------
+// DESPESAS, COMPRAS, CLIENTES, CAIXA, DEVOLUÇÕES, FIADO, NF-E
+// -------------------------------------------------------------
+
+server.get(
+  '/api/despesas',
+  { preHandler: [authenticate, requireSubscriptionFeature('CAIXA_DESPESAS')] },
+  async (request, reply) => {
+    if (request.user.role !== 'DONO') return reply.status(403).send({ error: 'Acesso negado.' });
+    return DespesasRepository.listar(request.user.empresaId);
+  }
+);
+
+server.post(
+  '/api/despesas',
+  { preHandler: [authenticate, requireSubscriptionFeature('CAIXA_DESPESAS')] },
+  async (request, reply) => {
+    if (request.user.role !== 'DONO') return reply.status(403).send({ error: 'Acesso negado.' });
+    try {
+      const criada = await DespesasRepository.criar(request.user.empresaId, request.body as any);
+      return reply.status(201).send(criada);
+    } catch (err: any) {
+      return reply.status(400).send({ error: err.message });
     }
-    descricaoRecurso = `Despesa: ${d.descricao} (${formatBRL(d.valor)})`;
   }
+);
 
-  const desafio = criarDesafioExclusao(
-    empresaId,
-    request.user.userId,
-    recurso,
-    recursoId,
-    descricaoRecurso,
-    registrosVinculados
-  );
-
-  return reply.send({
-    sucesso: true,
-    mensagem: 'Desafio de salvaguarda destrutiva iniciado (Etapa 1/3). Recomendamos a alternativa segura de Soft Delete.',
-    desafio,
-  });
-});
-
-// 4. Protocolo de Salvaguarda Destrutiva — Verificação e Confirmação de Etapas
-server.post('/api/security/destructive-action/verify', { preHandler: [authenticate] }, async (request, reply) => {
-  if (request.user.role !== 'DONO') {
-    return reply.status(403).send({ error: 'Operações destrutivas exigem privilégio exclusivo de DONO.' });
+server.put(
+  '/api/despesas/:id',
+  { preHandler: [authenticate, requireSubscriptionFeature('CAIXA_DESPESAS')] },
+  async (request, reply) => {
+    if (request.user.role !== 'DONO') return reply.status(403).send({ error: 'Acesso negado.' });
+    const { id } = request.params as { id: string };
+    try {
+      const atualizada = await DespesasRepository.atualizar(
+        request.user.empresaId,
+        id,
+        request.body as any
+      );
+      return atualizada;
+    } catch (err: any) {
+      return reply.status(400).send({ error: err.message });
+    }
   }
+);
 
-  const parsed = verifyRequestSchema.safeParse(request.body);
-  if (!parsed.success) {
-    return reply.status(400).send({ error: parsed.error.issues[0].message });
+server.delete(
+  '/api/despesas/:id',
+  { preHandler: [authenticate, requireSubscriptionFeature('CAIXA_DESPESAS')] },
+  async (request, reply) => {
+    if (request.user.role !== 'DONO') return reply.status(403).send({ error: 'Acesso negado.' });
+    const { id } = request.params as { id: string };
+    await DespesasRepository.softDelete(request.user.empresaId, id);
+    await AuditoriaRepository.registrar({
+      empresaId: request.user.empresaId,
+      usuarioId: request.user.userId,
+      acao: 'SOFT_DELETE_DESPESA',
+      tabelaAfetada: 'despesas',
+      registroId: id,
+    });
+    return {
+      sucesso: true,
+      operacao: 'SOFT_DELETE',
+      mensagem: 'Despesa arquivada com sucesso (Soft Delete).',
+    };
   }
+);
 
-  const empresaId = request.user.empresaId;
-  const usuario = db.usuarios.get(request.user.userId);
-  if (!usuario) {
-    return reply.status(401).send({ error: 'Usuário não localizado.' });
+server.get(
+  '/api/compras',
+  { preHandler: [authenticate, requireSubscriptionFeature('COMPRAS')] },
+  async (request, reply) => {
+    if (request.user.role !== 'DONO') return reply.status(403).send({ error: 'Acesso negado.' });
+    return ComprasRepository.listar(request.user.empresaId);
   }
+);
 
-  try {
-    const resultado = await processarDesafioExclusao(
-      parsed.data as DestructiveActionRequest,
-      empresaId,
+server.post(
+  '/api/compras',
+  { preHandler: [authenticate, requireSubscriptionFeature('COMPRAS')] },
+  async (request, reply) => {
+    if (request.user.role !== 'DONO') return reply.status(403).send({ error: 'Acesso negado.' });
+    try {
+      const salva = await ComprasRepository.salvar(
+        request.user.empresaId,
+        request.user.userId,
+        request.body as any
+      );
+      return reply.status(201).send(salva);
+    } catch (err: any) {
+      return reply.status(400).send({ error: err.message });
+    }
+  }
+);
+
+server.put(
+  '/api/compras/:id',
+  { preHandler: [authenticate, requireSubscriptionFeature('COMPRAS')] },
+  async (request, reply) => {
+    if (request.user.role !== 'DONO') return reply.status(403).send({ error: 'Acesso negado.' });
+    const { id } = request.params as { id: string };
+    try {
+      const salva = await ComprasRepository.salvar(request.user.empresaId, request.user.userId, {
+        ...(request.body as any),
+        id,
+      });
+      return salva;
+    } catch (err: any) {
+      return reply.status(400).send({ error: err.message });
+    }
+  }
+);
+
+server.delete(
+  '/api/compras/:id',
+  { preHandler: [authenticate, requireSubscriptionFeature('COMPRAS')] },
+  async (request, reply) => {
+    if (request.user.role !== 'DONO') return reply.status(403).send({ error: 'Acesso negado.' });
+    const { id } = request.params as { id: string };
+    await ComprasRepository.softDelete(request.user.empresaId, id);
+    return { sucesso: true, operacao: 'SOFT_DELETE' };
+  }
+);
+
+server.get(
+  '/api/clientes',
+  { preHandler: [authenticate, requireSubscriptionFeature('CLIENTES')] },
+  async (request) => {
+    return ClientesRepository.listar(request.user.empresaId);
+  }
+);
+
+server.post(
+  '/api/clientes',
+  { preHandler: [authenticate, requireSubscriptionFeature('CLIENTES')] },
+  async (request, reply) => {
+    try {
+      const salvo = await ClientesRepository.salvar(
+        request.user.empresaId,
+        request.user.userId,
+        request.body as any
+      );
+      return reply.status(201).send(salvo);
+    } catch (err: any) {
+      return reply.status(400).send({ error: err.message });
+    }
+  }
+);
+
+server.put(
+  '/api/clientes/:id',
+  { preHandler: [authenticate, requireSubscriptionFeature('CLIENTES')] },
+  async (request, reply) => {
+    const { id } = request.params as { id: string };
+    try {
+      const salvo = await ClientesRepository.salvar(request.user.empresaId, request.user.userId, {
+        ...(request.body as any),
+        id,
+      });
+      return salvo;
+    } catch (err: any) {
+      return reply.status(400).send({ error: err.message });
+    }
+  }
+);
+
+server.delete(
+  '/api/clientes/:id',
+  { preHandler: [authenticate, requireSubscriptionFeature('CLIENTES')] },
+  async (request, reply) => {
+    if (request.user.role !== 'DONO') {
+      return reply.status(403).send({ error: 'Apenas o Dono pode excluir/anonimizar clientes.' });
+    }
+    const { id } = request.params as { id: string };
+    await ClientesRepository.softDeleteOuAnonimizar(request.user.empresaId, id);
+    return { sucesso: true, operacao: 'SOFT_DELETE_LGPD' };
+  }
+);
+
+server.get(
+  '/api/caixa/fechamentos',
+  { preHandler: [authenticate, requireSubscriptionFeature('CAIXA_DESPESAS')] },
+  async (request) => {
+    return CaixaRepository.listar(request.user.empresaId);
+  }
+);
+
+server.post(
+  '/api/caixa/fechamento',
+  { preHandler: [authenticate, requireSubscriptionFeature('CAIXA_DESPESAS')] },
+  async (request) => {
+    const empresaId = request.user.empresaId;
+    const { fundoTrocoInformado, dinheiroContado, observacoes } = (request.body || {}) as any;
+
+    const [vendas, usuario] = await Promise.all([
+      VendasRepository.listar(empresaId),
+      UsuariosRepository.obterPorIdComHash(empresaId, request.user.userId),
+    ]);
+
+    const hoje = new Date().toISOString().substring(0, 10);
+    let totalDinheiro = new Decimal(0);
+    let totalPix = new Decimal(0);
+    let totalDebito = new Decimal(0);
+    let totalCredito = new Decimal(0);
+    let totalPrazo = new Decimal(0);
+    let totalDescontos = new Decimal(0);
+    let totalCancelamentos = new Decimal(0);
+    let numVendas = 0;
+
+    for (const v of vendas) {
+      if (v.dataHoraVenda.startsWith(hoje)) {
+        if (v.status === 'CONFIRMADA') {
+          numVendas++;
+          totalDescontos = totalDescontos.plus(v.valorDesconto || 0);
+          if (v.formaPagamento === 'DINHEIRO') totalDinheiro = totalDinheiro.plus(v.valorLiquido);
+          if (v.formaPagamento === 'PIX') totalPix = totalPix.plus(v.valorLiquido);
+          if (v.formaPagamento === 'DEBITO') totalDebito = totalDebito.plus(v.valorLiquido);
+          if (v.formaPagamento === 'CREDITO') totalCredito = totalCredito.plus(v.valorLiquido);
+          if (v.formaPagamento === 'A_PRAZO') totalPrazo = totalPrazo.plus(v.valorLiquido);
+        } else if (v.status === 'CANCELADA') {
+          totalCancelamentos = totalCancelamentos.plus(v.valorLiquido);
+        }
+      }
+    }
+
+    const fundoTroco = roundCurrency(Number(fundoTrocoInformado || 0));
+    const contado = roundCurrency(Number(dinheiroContado || 0));
+    const { dinheiroEsperado, diferencaQuebra } = calcularQuebraFechamentoCaixa(
+      fundoTroco,
+      totalDinheiro,
+      contado,
+      0
+    );
+
+    const fechamento = await CaixaRepository.criar(empresaId, {
+      usuarioId: request.user.userId,
+      usuarioNome: usuario?.nome || 'Usuário',
+      dataFechamento: hoje,
+      fundoTrocoInformado: fundoTroco,
+      totalVendasDinheiro: roundCurrency(totalDinheiro),
+      totalVendasPix: roundCurrency(totalPix),
+      totalVendasDebito: roundCurrency(totalDebito),
+      totalVendasCredito: roundCurrency(totalCredito),
+      totalVendasPrazo: roundCurrency(totalPrazo),
+      totalSaidasDinheiro: 0,
+      totalCancelamentos: roundCurrency(totalCancelamentos),
+      totalDescontos: roundCurrency(totalDescontos),
+      numeroVendas: numVendas,
+      dinheiroEsperado,
+      dinheiroContado: contado,
+      diferencaQuebra,
+      observacoes,
+      status: 'FECHADO',
+    });
+
+    return { sucesso: true, fechamento };
+  }
+);
+
+server.get(
+  '/api/relatorios/dados-emissao',
+  { preHandler: [authenticate, requireSubscriptionFeature('DADOS_EMISSAO')] },
+  async (request) => {
+    const hoje = new Date().toISOString().substring(0, 10);
+    const vendas = await VendasRepository.listar(request.user.empresaId);
+    const vendasConfirmadas = vendas.filter((v) => {
+      if (v.status !== 'CONFIRMADA') return false;
+      if (request.user.role === 'OPERADOR') return v.dataHoraVenda.startsWith(hoje);
+      return true;
+    });
+
+    return {
+      avisoLegal: 'Relatório gerencial. Não é documento fiscal e não substitui a nota fiscal.',
+      totalVendas: vendasConfirmadas.length,
+      vendas: vendasConfirmadas,
+    };
+  }
+);
+
+server.post(
+  '/api/vendas/:id/devolver',
+  { preHandler: [authenticate, requireSubscriptionFeature('DEVOLUCOES')] },
+  async (request, reply) => {
+    if (request.user.role !== 'DONO') {
+      return reply.status(403).send({ error: 'Apenas o Dono pode registrar devoluções.' });
+    }
+    const { id } = request.params as { id: string };
+    const { itensDevolvidos, motivo, formaEstorno } = (request.body || {}) as any;
+
+    const vendas = await VendasRepository.listar(request.user.empresaId);
+    const venda = vendas.find((v) => v.id === id);
+    if (!venda) return reply.status(404).send({ error: 'Venda não encontrada.' });
+
+    let totalEstornadoDecimal = new Decimal(0);
+    const itensProcessados: any[] = [];
+
+    for (const devItem of itensDevolvidos || []) {
+      const itemOriginal = venda.itens?.find((i) => i.id === devItem.itemId);
+      if (!itemOriginal) continue;
+      const qtdDev = Number(devItem.quantidade);
+      if (qtdDev <= 0 || qtdDev > itemOriginal.quantidade) {
+        return reply
+          .status(400)
+          .send({ error: `Quantidade devolvida inválida para ${itemOriginal.produtoNome}` });
+      }
+      const { valorBrutoItem: valorEstornoItem } = calcularTotalItemVenda(
+        qtdDev,
+        itemOriginal.precoUnitario,
+        0
+      );
+      totalEstornadoDecimal = totalEstornadoDecimal.plus(valorEstornoItem);
+      itensProcessados.push({
+        itemId: itemOriginal.id,
+        produtoId: itemOriginal.produtoId,
+        variacaoId: itemOriginal.variacaoId,
+        produtoNome: itemOriginal.produtoNome,
+        tamanho: itemOriginal.tamanho,
+        cor: itemOriginal.cor,
+        quantidadeDevolvida: qtdDev,
+        precoUnitario: roundCurrency(itemOriginal.precoUnitario),
+        custoUnitarioEstorno: roundCurrency(itemOriginal.custoUnitarioMomento),
+        valorTotalDevolvido: valorEstornoItem,
+      });
+    }
+
+    const devolucao = await DevolucoesRepository.criar(
+      request.user.empresaId,
       request.user.userId,
-      usuario.senhaHash,
-      // Callback Hard Delete aprovado após 3 confirmações rigorosas
-      async () => {
-        if (parsed.data.recurso === 'PRODUTO') {
-          db.produtos.delete(parsed.data.recursoId);
-        } else if (parsed.data.recurso === 'DESPESA') {
-          db.despesas.delete(parsed.data.recursoId);
-        }
-        db.auditoria.push({
-          id: crypto.randomUUID(),
-          empresaId,
-          usuarioId: request.user.userId,
-          acao: 'HARD_DELETE_EXECUTADO',
-          tabelaAfetada: parsed.data.recurso.toLowerCase(),
-          registroId: parsed.data.recursoId,
-          detalhes: `HARD DELETE FÍSICO executado após aprovação nas 3 etapas de confirmação. Justificativa: ${parsed.data.justificativa}`,
-          createdAt: new Date().toISOString(),
-        });
-      },
-      // Callback Soft Delete escolhido (alternativa não-destrutiva)
-      async () => {
-        if (parsed.data.recurso === 'PRODUTO') {
-          const p = db.produtos.get(parsed.data.recursoId);
-          if (p) {
-            p.ativo = false;
-            p.isDeleted = true;
-            p.deletedAt = new Date().toISOString();
-          }
-        } else if (parsed.data.recurso === 'DESPESA') {
-          const d = db.despesas.get(parsed.data.recursoId);
-          if (d) {
-            d.isDeleted = true;
-            d.deletedAt = new Date().toISOString();
-          }
-        }
+      {
+        vendaIdOriginal: id,
+        motivo: motivo || 'Devolução no balcão',
+        valorTotalEstornado: roundCurrency(totalEstornadoDecimal),
+        formaEstorno: formaEstorno || 'DINHEIRO',
+        itens: itensProcessados,
       }
     );
 
-    return reply.send(resultado);
-  } catch (err: any) {
-    return reply.status(400).send({ error: err.message });
+    return {
+      sucesso: true,
+      devolucao,
+      mensagem: 'Devolução registrada, mercadoria retornada ao estoque e valor estornado.',
+    };
   }
-});
+);
 
-// -------------------------------------------------------------
-// DEMAIS ROTAS DA ONDA 1 MANTIDAS (Produtos, Despesas, Indicadores, Precificação, Alertas)
-// -------------------------------------------------------------
-server.get('/api/produtos', { preHandler: [authenticate] }, async (request) => {
-  const empresaId = request.user.empresaId;
-
-  // 1. Tenta listar diretamente do Supabase (com RLS e index scan)
-  try {
-    const produtosSupabase = await ProdutosRepository.listar(empresaId);
-    if (produtosSupabase.length > 0) {
-      if (request.user.role === 'OPERADOR') {
-        return produtosSupabase.map((p) => ({
-          ...p,
-          custoUnitario: 0,
-          variacoes: p.variacoes?.map((v) => ({ ...v, custoEfetivo: 0 })),
-        }));
-      }
-      return produtosSupabase;
+server.get(
+  '/api/contas-receber',
+  { preHandler: [authenticate, requireSubscriptionFeature('CONTAS_RECEBER')] },
+  async (request, reply) => {
+    if (request.user.role !== 'DONO') {
+      return reply.status(403).send({ error: 'Acesso restrito ao Dono.' });
     }
-  } catch (err: any) {
-    server.log.warn({ event: 'supabase_produtos_fallback', message: err.message });
+    return TitulosReceberRepository.listar(request.user.empresaId);
   }
+);
 
-  // 2. Fallback de contingência em memória
-  const produtosDaEmpresa: ProdutoDTO[] = [];
-  for (const p of db.produtos.values()) {
-    if (p.empresaId === empresaId && p.ativo && !p.deletedAt) {
-      if (request.user.role === 'OPERADOR') {
-        produtosDaEmpresa.push({
-          ...p,
-          custoUnitario: 0,
-          variacoes: p.variacoes?.map((v) => ({ ...v, custoUnitarioProprio: 0, custoEfetivo: 0 })),
+server.post(
+  '/api/contas-receber/:id/baixar',
+  { preHandler: [authenticate, requireSubscriptionFeature('CONTAS_RECEBER')] },
+  async (request, reply) => {
+    if (request.user.role !== 'DONO') {
+      return reply.status(403).send({ error: 'Apenas o Dono pode registrar recebimento de fiado.' });
+    }
+    const { id } = request.params as { id: string };
+    const { valorRecebido, formaPagamento } = (request.body || {}) as any;
+    try {
+      const titulo = await TitulosReceberRepository.baixar(
+        request.user.empresaId,
+        request.user.userId,
+        id,
+        roundCurrency(Number(valorRecebido)),
+        formaPagamento || 'DINHEIRO'
+      );
+      return {
+        sucesso: true,
+        titulo,
+        mensagem: 'Recebimento registrado com sucesso e adicionado ao fluxo de caixa.',
+      };
+    } catch (err: any) {
+      return reply.status(400).send({ error: err.message });
+    }
+  }
+);
+
+server.post(
+  '/api/nfe/importar',
+  { preHandler: [authenticate, requireSubscriptionFeature('NFE_XML')] },
+  async (request, reply) => {
+    if (request.user.role !== 'DONO') {
+      return reply.status(403).send({ error: 'Apenas o Dono pode importar XML de NF-e.' });
+    }
+    const file = await request.file();
+    if (!file) return reply.status(400).send({ error: 'Arquivo XML da NF-e não enviado.' });
+
+    try {
+      const buffer = await file.toBuffer();
+      const dadosNfe = extrairDadosNfeXml(buffer.toString('utf-8'));
+      const { itensAtualizados, contasAPagarGeradas } = await NfeRepository.importarAtomicamente(
+        request.user.empresaId,
+        request.user.userId,
+        dadosNfe
+      );
+      return {
+        sucesso: true,
+        nfe: dadosNfe,
+        itensAtualizadosNoCatalogo: itensAtualizados,
+        contasAPagarGeradas,
+      };
+    } catch (err: any) {
+      return reply.status(400).send({ error: err.message || 'Erro ao processar XML de NF-e.' });
+    }
+  }
+);
+
+server.post(
+  '/api/importacao/inspecionar',
+  { preHandler: [authenticate, requireSubscriptionFeature('IMPORTACAO_LOTE')] },
+  async (request, reply) => {
+    if (request.user.role !== 'DONO') return reply.status(403).send({ error: 'Acesso negado.' });
+    const file = await request.file();
+    if (!file) return reply.status(400).send({ error: 'Arquivo não enviado.' });
+    try {
+      const buffer = await file.toBuffer();
+      return inspecionarArquivo(buffer, file.filename);
+    } catch (err: any) {
+      return reply.status(400).send({ error: err.message });
+    }
+  }
+);
+
+server.post(
+  '/api/importacao/vendas',
+  { preHandler: [authenticate, requireSubscriptionFeature('IMPORTACAO_LOTE')] },
+  async (request, reply) => {
+    if (request.user.role !== 'DONO') return reply.status(403).send({ error: 'Acesso negado.' });
+    const file = await request.file();
+    if (!file) return reply.status(400).send({ error: 'Arquivo não enviado.' });
+    try {
+      const buffer = await file.toBuffer();
+      const mapaRaw = (file.fields as any)?.mapeamento?.value;
+      const mapeamento: MapeamentoColunasVenda = mapaRaw ? JSON.parse(String(mapaRaw)) : {};
+      const resultado = processarVendasComMapeamento(buffer, file.filename, mapeamento);
+      let importadas = 0;
+      for (const v of resultado.linhasValidas) {
+        await VendasRepository.criar(request.user.empresaId, request.user.userId, {
+          origem: 'IMPORTACAO',
+          status: 'CONFIRMADA',
+          valorBruto: roundCurrency(v.valorTotal + v.desconto),
+          valorDesconto: roundCurrency(v.desconto),
+          valorLiquido: roundCurrency(v.valorTotal),
+          formaPagamento: v.formaPagamento as any,
+          itens: [],
         });
-      } else {
-        produtosDaEmpresa.push(p);
+        importadas++;
+      }
+      return {
+        sucesso: true,
+        importadas,
+        rejeitadas: resultado.linhasRejeitadas.length,
+        linhasRejeitadas: resultado.linhasRejeitadas,
+      };
+    } catch (err: any) {
+      return reply.status(400).send({ error: err.message });
+    }
+  }
+);
+
+// -------------------------------------------------------------
+// INDICADORES, ALERTAS, DRE E PRECIFICAÇÃO (com bloqueio por plano)
+// -------------------------------------------------------------
+
+server.get(
+  '/api/indicadores',
+  { preHandler: [authenticate, requireSubscriptionFeature('DASHBOARD_ESSENCIAL')] },
+  async (request, reply) => {
+    if (request.user.role !== 'DONO') {
+      return reply.status(403).send({ error: 'Acesso restrito ao Dono.' });
+    }
+    const empresaId = request.user.empresaId;
+    const [empresa, vendas, despesas, produtos, titulos] = await Promise.all([
+      EmpresasRepository.obterPorId(empresaId),
+      VendasRepository.listar(empresaId),
+      DespesasRepository.listar(empresaId),
+      ProdutosRepository.listar(empresaId),
+      TitulosReceberRepository.listar(empresaId),
+    ]);
+
+    const hoje = new Date();
+    const inicioMes = new Date(hoje.getUTCFullYear(), hoje.getUTCMonth(), 1).toISOString();
+    const fimMes = new Date(hoje.getUTCFullYear(), hoje.getUTCMonth() + 1, 0, 23, 59, 59).toISOString();
+    const contasReceberAbertasTotal = titulos
+      .filter((t) => t.status !== 'PAGO_TOTAL')
+      .reduce((acc, t) => new Decimal(acc).plus(t.saldoRestante).toNumber(), 0);
+
+    return calcularIndicadores({
+      vendas,
+      despesas,
+      produtos,
+      saldoInicialCaixa: empresa?.saldoInicialCaixa ?? 0,
+      diasFuncionamentoMes: empresa?.diasFuncionamentoMes ?? 26,
+      retiradaMensalDono: empresa?.retiradaMensalDono,
+      periodoInicio: inicioMes,
+      periodoFim: fimMes,
+      contasReceberAbertasTotal,
+      depreciacaoMensal: empresa?.depreciacaoMensal,
+      aliquotaImpostoLucro: empresa?.aliquotaImpostoLucro,
+    });
+  }
+);
+
+server.get(
+  '/api/alertas',
+  { preHandler: [authenticate, requireSubscriptionFeature('DASHBOARD_ESSENCIAL')] },
+  async (request) => {
+    const empresaId = request.user.empresaId;
+    const [empresa, vendas, despesas, produtos] = await Promise.all([
+      EmpresasRepository.obterPorId(empresaId),
+      VendasRepository.listar(empresaId),
+      DespesasRepository.listar(empresaId),
+      ProdutosRepository.listar(empresaId),
+    ]);
+
+    const hoje = new Date();
+    const inicioMes = new Date(hoje.getUTCFullYear(), hoje.getUTCMonth(), 1).toISOString();
+    const fimMes = new Date(hoje.getUTCFullYear(), hoje.getUTCMonth() + 1, 0, 23, 59, 59).toISOString();
+    const indicadores = calcularIndicadores({
+      vendas,
+      despesas,
+      produtos,
+      saldoInicialCaixa: empresa?.saldoInicialCaixa ?? 0,
+      diasFuncionamentoMes: empresa?.diasFuncionamentoMes ?? 26,
+      retiradaMensalDono: empresa?.retiradaMensalDono,
+      periodoInicio: inicioMes,
+      periodoFim: fimMes,
+    });
+
+    return avaliarAlertas({
+      produtos,
+      indicadoresAtuais: indicadores,
+      limiteDescontoDonoPercentual: empresa?.limiteDescontoOperador ?? 10,
+      diasDecorridosMes: hoje.getUTCDate(),
+      totalDiasMes: 30,
+    });
+  }
+);
+
+server.get(
+  '/api/dre',
+  { preHandler: [authenticate, requireSubscriptionFeature('DRE_GERENCIAL')] },
+  async (request, reply) => {
+    if (request.user.role !== 'DONO') {
+      return reply.status(403).send({ error: 'Acesso restrito ao Dono.' });
+    }
+    const empresaId = request.user.empresaId;
+    const [empresa, vendas, despesas] = await Promise.all([
+      EmpresasRepository.obterPorId(empresaId),
+      VendasRepository.listar(empresaId),
+      DespesasRepository.listar(empresaId),
+    ]);
+
+    const hoje = new Date();
+    const mesAtual = `${hoje.getUTCFullYear()}-${String(hoje.getUTCMonth() + 1).padStart(2, '0')}`;
+    const mesAnteriorDate = new Date(Date.UTC(hoje.getUTCFullYear(), hoje.getUTCMonth() - 1, 1));
+    const mesAnterior = `${mesAnteriorDate.getUTCFullYear()}-${String(mesAnteriorDate.getUTCMonth() + 1).padStart(2, '0')}`;
+
+    return calcularDreGerencial({
+      vendasAtual: vendas.filter((v) => v.dataHoraVenda.startsWith(mesAtual)),
+      despesasAtual: despesas.filter((d) => d.dataCompetencia.startsWith(mesAtual)),
+      vendasAnterior: vendas.filter((v) => v.dataHoraVenda.startsWith(mesAnterior)),
+      despesasAnterior: despesas.filter((d) => d.dataCompetencia.startsWith(mesAnterior)),
+      retiradaMensalDono: empresa?.retiradaMensalDono,
+      depreciacaoMensal: empresa?.depreciacaoMensal,
+      jurosMensais: empresa?.jurosMensais,
+      aliquotaImpostoLucro: empresa?.aliquotaImpostoLucro,
+    });
+  }
+);
+
+server.post(
+  '/api/precificacao/calcular',
+  { preHandler: [authenticate, requireSubscriptionFeature('PRECIFICACAO')] },
+  async (request, reply) => {
+    if (request.user.role !== 'DONO') {
+      return reply.status(403).send({ error: 'Acesso restrito ao Dono.' });
+    }
+    try {
+      return calcularPrecificacao(request.body as ParametrosPrecificacao);
+    } catch (err: any) {
+      return reply.status(400).send({ error: err.message });
+    }
+  }
+);
+
+// -------------------------------------------------------------
+// SALVAGUARDA CONTRA EXCLUSÃO DESTRUTIVA (REGRA 1 — 3 ETAPAS)
+// -------------------------------------------------------------
+
+server.post(
+  '/api/security/destructive-action/challenge',
+  { preHandler: [authenticate] },
+  async (request, reply) => {
+    if (request.user.role !== 'DONO') {
+      return reply.status(403).send({ error: 'Operações destrutivas exigem privilégio exclusivo de DONO.' });
+    }
+    const parsed = challengeRequestSchema.safeParse(request.body);
+    if (!parsed.success) return reply.status(400).send({ error: parsed.error.issues[0].message });
+
+    const { recurso, recursoId } = parsed.data;
+    const desafio = criarDesafioExclusao(
+      request.user.empresaId,
+      request.user.userId,
+      recurso,
+      recursoId,
+      `${recurso} (${recursoId})`,
+      0
+    );
+
+    return {
+      sucesso: true,
+      mensagem: 'Desafio de salvaguarda destrutiva iniciado (Etapa 1/3). Recomendamos Soft Delete.',
+      desafio,
+    };
+  }
+);
+
+server.post(
+  '/api/security/destructive-action/verify',
+  { preHandler: [authenticate] },
+  async (request, reply) => {
+    if (request.user.role !== 'DONO') {
+      return reply.status(403).send({ error: 'Operações destrutivas exigem privilégio exclusivo de DONO.' });
+    }
+    const parsed = verifyRequestSchema.safeParse(request.body);
+    if (!parsed.success) return reply.status(400).send({ error: parsed.error.issues[0].message });
+
+    const usuario = await UsuariosRepository.obterPorIdComHash(
+      request.user.empresaId,
+      request.user.userId
+    );
+    if (!usuario) return reply.status(401).send({ error: 'Usuário não localizado.' });
+
+    const executarSoftDelete = async () => {
+      if (parsed.data.recurso === 'PRODUTO') {
+        await ProdutosRepository.softDelete(request.user.empresaId, parsed.data.recursoId);
+      } else if (parsed.data.recurso === 'DESPESA') {
+        await DespesasRepository.softDelete(request.user.empresaId, parsed.data.recursoId);
+      } else if (parsed.data.recurso === 'COMPRA') {
+        await ComprasRepository.softDelete(request.user.empresaId, parsed.data.recursoId);
+      } else if (parsed.data.recurso === 'CLIENTE') {
+        await ClientesRepository.softDeleteOuAnonimizar(request.user.empresaId, parsed.data.recursoId);
+      }
+      await AuditoriaRepository.registrar({
+        empresaId: request.user.empresaId,
+        usuarioId: request.user.userId,
+        acao: `SALVAGUARDA_${parsed.data.recurso}`,
+        tabelaAfetada: parsed.data.recurso.toLowerCase(),
+        registroId: parsed.data.recursoId,
+        detalhes: parsed.data.justificativa || 'Arquivado via Soft Delete.',
+      });
+    };
+
+    try {
+      return await processarDesafioExclusao(
+        parsed.data as DestructiveActionRequest,
+        request.user.empresaId,
+        request.user.userId,
+        usuario.senhaHash,
+        executarSoftDelete,
+        executarSoftDelete
+      );
+    } catch (err: any) {
+      return reply.status(400).send({ error: err.message });
+    }
+  }
+);
+
+// -------------------------------------------------------------
+// ASSINATURAS, TRIAL 30 DIAS, CHECKOUT (MENSAL/ANUAL) E WEBHOOK STRIPE
+// -------------------------------------------------------------
+
+server.get('/api/assinatura', { preHandler: [authenticate] }, async (request, reply) => {
+  if (request.user.role === 'OPERADOR') {
+    return reply.status(403).send({ error: 'Apenas o Dono pode consultar a assinatura da empresa.' });
+  }
+
+  const empresaId = request.user.empresaId;
+  const [assinatura, faturas] = await Promise.all([
+    AssinaturasRepository.obterPorEmpresa(empresaId),
+    AssinaturasRepository.listarFaturas(empresaId),
+  ]);
+
+  if (assinatura && assinatura.status === 'TRIAL' && assinatura.avaliacao?.statusEfetivo === 'TRIAL_EXPIRADO') {
+    await AssinaturasRepository.marcarTrialExpirado(empresaId);
+    assinatura.status = 'TRIAL_EXPIRADO';
+  }
+
+  return {
+    assinatura,
+    faturas,
+    catalogoPlanos: CATALOGO_PLANOS_ALTHUS,
+    gatewayConectado: isStripeConfigured(),
+    billingLiveEnabled: isBillingLiveEnabled(),
+  };
+});
+
+server.post('/api/assinatura/checkout', { preHandler: [authenticate] }, async (request, reply) => {
+  if (request.user.role !== 'DONO') {
+    return reply.status(403).send({ error: 'Apenas o Dono pode contratar ou alterar o plano.' });
+  }
+
+  const parsed = checkoutAssinaturaSchema.safeParse(request.body);
+  if (!parsed.success) return reply.status(400).send({ error: parsed.error.issues[0].message });
+
+  const { plano, periodicidade } = parsed.data;
+  const empresaId = request.user.empresaId;
+  const clientBaseUrl = (process.env.CLIENT_URL || 'https://app.althus.com.br').replace(/\/+$/, '');
+
+  const [usuario, assinaturaAtual] = await Promise.all([
+    UsuariosRepository.obterPorIdComHash(empresaId, request.user.userId),
+    AssinaturasRepository.obterPorEmpresa(empresaId),
+  ]);
+
+  // Marco 1 (antes da ativação do Stripe Live): não simula ativação paga gratuita em produção
+  if (!isBillingLiveEnabled()) {
+    const valor = obterValorPlano(plano, periodicidade);
+    return reply.status(200).send({
+      sucesso: true,
+      modo: 'MARCO_1_AGUARDANDO_STRIPE_LIVE',
+      plano,
+      periodicidade,
+      valorCobranca: valor,
+      mensagem: `Você está no período de teste grátis de 30 dias com todas as funcionalidades liberadas. O pagamento do Plano ${plano} (${periodicidade === 'ANUAL' ? `${formatBRL(valor)}/ano` : `${formatBRL(valor)}/mês`}) será habilitado antes do fim do seu teste.`,
+    });
+  }
+
+  try {
+    const sessao = await criarSessaoCheckoutStripe({
+      empresaId,
+      emailDono: usuario?.email || '',
+      plano,
+      periodicidade,
+      stripeCustomerId: assinaturaAtual?.stripeCustomerId,
+      trialEndIso: assinaturaAtual?.status === 'TRIAL' ? assinaturaAtual.trialFim : undefined,
+      successUrl: `${clientBaseUrl}/?tab=assinatura&checkout=sucesso&plano=${plano}&ciclo=${periodicidade}`,
+      cancelUrl: `${clientBaseUrl}/?tab=assinatura&checkout=cancelado`,
+    });
+
+    return reply.status(200).send({
+      sucesso: true,
+      modo: 'STRIPE_LIVE',
+      checkoutUrl: sessao.checkoutUrl,
+      sessionId: sessao.sessionId,
+      plano,
+      periodicidade,
+      valorCobranca: sessao.valorCobranca,
+    });
+  } catch (err: any) {
+    if (err instanceof GatewayAuthError) return reply.status(err.statusCode).send({ error: err.message });
+    if (err instanceof GatewayRequestError) return reply.status(err.statusCode).send({ error: err.message });
+    return reply.status(502).send({ error: 'Falha ao iniciar sessão de checkout no gateway.' });
+  }
+});
+
+server.post('/api/assinatura/portal', { preHandler: [authenticate] }, async (request, reply) => {
+  if (request.user.role !== 'DONO') {
+    return reply.status(403).send({ error: 'Apenas o Dono pode acessar o portal de cobrança.' });
+  }
+
+  const empresaId = request.user.empresaId;
+  const clientBaseUrl = (process.env.CLIENT_URL || 'https://app.althus.com.br').replace(/\/+$/, '');
+  const assinaturaAtual = await AssinaturasRepository.obterPorEmpresa(empresaId);
+
+  if (!isBillingLiveEnabled() || !assinaturaAtual?.stripeCustomerId) {
+    return reply.status(400).send({
+      error:
+        'O Portal de Cobrança fica disponível após a ativação da assinatura no gateway de pagamentos.',
+    });
+  }
+
+  try {
+    const portal = await criarSessaoPortalStripe({
+      stripeCustomerId: assinaturaAtual.stripeCustomerId,
+      returnUrl: `${clientBaseUrl}/?tab=assinatura`,
+    });
+    return {
+      sucesso: true,
+      modo: 'STRIPE_LIVE',
+      portalUrl: portal.portalUrl,
+      sessionId: portal.sessionId,
+    };
+  } catch (err: any) {
+    if (err instanceof GatewayAuthError) return reply.status(err.statusCode).send({ error: err.message });
+    if (err instanceof GatewayRequestError) return reply.status(err.statusCode).send({ error: err.message });
+    return reply.status(502).send({ error: 'Falha ao abrir o portal de cobrança.' });
+  }
+});
+
+// Webhook Assinado do Stripe (Escopo isolado com rawBody preservado + idempotência no banco)
+await server.register(async (webhookScope) => {
+  webhookScope.addContentTypeParser(
+    'application/json',
+    { parseAs: 'string' },
+    (req, body, done) => {
+      try {
+        (req as any).rawBody = body;
+        const json = body ? JSON.parse(body as string) : {};
+        done(null, json);
+      } catch (err: any) {
+        done(err, undefined);
       }
     }
-  }
+  );
 
-  return produtosDaEmpresa;
-});
+  webhookScope.post('/api/webhooks/billing', async (request, reply) => {
+    const rawBody = String((request as any).rawBody || '');
+    const signatureHeader = request.headers['stripe-signature'] as string | undefined;
+    const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
 
-server.get('/api/despesas', { preHandler: [authenticate] }, async (request, reply) => {
-  if (request.user.role !== 'DONO') {
-    return reply.status(403).send({ error: 'Acesso negado.' });
-  }
-
-  const empresaId = request.user.empresaId;
-
-  // 1. Tenta listar do Supabase
-  try {
-    const despesasSupabase = await DespesasRepository.listar(empresaId);
-    if (despesasSupabase.length > 0) {
-      return despesasSupabase;
+    const verificacao = verificarAssinaturaWebhookStripe(rawBody, signatureHeader, webhookSecret);
+    if (!verificacao.valido) {
+      return reply.status(401).send({ error: verificacao.motivo || 'Assinatura de webhook inválida.' });
     }
-  } catch (err: any) {
-    server.log.warn({ event: 'supabase_despesas_fallback', message: err.message });
-  }
 
-  // 2. Fallback de contingência
-  return Array.from(db.despesas.values()).filter(
-    (d) => d.empresaId === empresaId && !d.deletedAt
-  );
-});
+    const evento = request.body as any;
+    const stripeEventId = String(evento?.id || '');
+    const tipoEvento = String(evento?.type || '');
+    const obj = evento?.data?.object || {};
 
-server.get('/api/indicadores', { preHandler: [authenticate] }, async (request, reply) => {
-  if (request.user.role !== 'DONO') {
-    return reply.status(403).send({ error: 'Acesso restrito ao Dono.' });
-  }
+    let empresaId = String(
+      obj?.metadata?.empresa_id ||
+        obj?.subscription_details?.metadata?.empresa_id ||
+        obj?.client_reference_id ||
+        ''
+    );
 
-  const empresaId = request.user.empresaId;
-  const empresa = db.empresas.get(empresaId);
+    if (!empresaId) {
+      const resolved = await AssinaturasRepository.resolverEmpresaPorStripe(
+        obj?.customer ? String(obj.customer) : undefined,
+        obj?.subscription
+          ? String(obj.subscription)
+          : tipoEvento.startsWith('customer.subscription.') && obj?.id
+            ? String(obj.id)
+            : undefined
+      );
+      if (resolved) empresaId = resolved;
+    }
 
-  const hoje = new Date();
-  const inicioMes = new Date(hoje.getUTCFullYear(), hoje.getUTCMonth(), 1).toISOString();
-  const fimMes = new Date(hoje.getUTCFullYear(), hoje.getUTCMonth() + 1, 0, 23, 59, 59).toISOString();
+    if (!empresaId) {
+      return reply.status(200).send({ received: true, ignored: true, motivo: 'empresa_id ausente.' });
+    }
 
-  const vendasEmpresa = Array.from(db.vendas.values()).filter(
-    (v) => v.empresaId === empresaId && !v.deletedAt
-  );
-  const despesasEmpresa = Array.from(db.despesas.values()).filter(
-    (d) => d.empresaId === empresaId && !d.deletedAt
-  );
-  const produtosEmpresa = Array.from(db.produtos.values()).filter(
-    (p) => p.empresaId === empresaId && !p.deletedAt
-  );
+    // Idempotência via tabela webhook_eventos_processados
+    const ehNovo = await AssinaturasRepository.registrarEventoWebhookIdempotente(
+      stripeEventId,
+      tipoEvento,
+      empresaId
+    );
+    if (!ehNovo) {
+      return reply.status(200).send({ received: true, duplicate: true });
+    }
 
-  return calcularIndicadores({
-    vendas: vendasEmpresa,
-    despesas: despesasEmpresa,
-    produtos: produtosEmpresa,
-    saldoInicialCaixa: empresa?.saldoInicialCaixa || 0,
-    diasFuncionamentoMes: empresa?.diasFuncionamentoMes || 26,
-    retiradaMensalDono: empresa?.retiradaMensalDono,
-    periodoInicio: inicioMes,
-    periodoFim: fimMes,
+    const priceId = obj?.items?.data?.[0]?.price?.id ? String(obj.items.data[0].price.id) : undefined;
+    const resolvidoPorPrice = resolverPlanoPorPriceId(priceId);
+
+    const planoMetadata = String(
+      obj?.metadata?.plano || obj?.subscription_details?.metadata?.plano || ''
+    ).toUpperCase();
+    const planoValido: PlanoAssinatura =
+      resolvidoPorPrice?.plano ||
+      (planoMetadata === 'ESSENCIAL' || planoMetadata === 'ENTERPRISE' ? planoMetadata : 'PROFISSIONAL');
+
+    const perMetadata = String(
+      obj?.metadata?.periodicidade || obj?.subscription_details?.metadata?.periodicidade || ''
+    ).toUpperCase();
+    const periodicidadeValida: PeriodicidadePlano =
+      resolvidoPorPrice?.periodicidade ||
+      (perMetadata === 'ANUAL' || obj?.items?.data?.[0]?.price?.recurring?.interval === 'year'
+        ? 'ANUAL'
+        : 'MENSAL');
+
+    let statusAssinatura: StatusAssinatura = 'ATIVA';
+    let faturaStatus: 'PAGA' | 'PENDENTE' | 'VENCIDA' | 'CANCELADA' | null = null;
+    let valorCobranca: number | undefined;
+    let gracePeriodFim: string | null | undefined;
+
+    try {
+      if (tipoEvento === 'customer.subscription.trial_will_end') {
+        const empresa = await EmpresasRepository.obterPorId(empresaId);
+        const emailCliente = obj?.customer_email ? String(obj.customer_email) : '';
+        if (empresa && emailCliente) {
+          await EmailService.enviarAvisoFimTrial({
+            email: emailCliente,
+            nome: 'Gestor',
+            nomeFantasia: empresa.nomeFantasia,
+            diasRestantes: 3,
+            trialFimIso: obj?.trial_end
+              ? new Date(Number(obj.trial_end) * 1000).toISOString()
+              : new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString(),
+          });
+        }
+        return reply.status(200).send({ received: true, evento: tipoEvento });
+      }
+
+      if (tipoEvento === 'invoice.paid') {
+        statusAssinatura = 'ATIVA';
+        faturaStatus = 'PAGA';
+        gracePeriodFim = null;
+        valorCobranca = converterCentavosGateway(obj?.amount_paid ?? 0);
+      } else if (tipoEvento === 'invoice.payment_failed') {
+        statusAssinatura = 'ATRASADA';
+        faturaStatus = 'VENCIDA';
+        gracePeriodFim = new Date(
+          Date.now() + CARENCIA_INADIMPLENCIA_DIAS * 24 * 60 * 60 * 1000
+        ).toISOString();
+        valorCobranca = converterCentavosGateway(obj?.amount_due ?? obj?.amount_paid ?? 0);
+        const empresa = await EmpresasRepository.obterPorId(empresaId);
+        if (empresa && obj?.customer_email) {
+          await EmailService.enviarAlertaFalhaPagamento({
+            email: String(obj.customer_email),
+            nomeFantasia: empresa.nomeFantasia,
+          });
+        }
+      } else if (tipoEvento === 'customer.subscription.deleted') {
+        statusAssinatura = 'CANCELADA';
+      } else if (
+        tipoEvento === 'customer.subscription.created' ||
+        tipoEvento === 'customer.subscription.updated'
+      ) {
+        const st = String(obj?.status || '');
+        if (st === 'trialing') statusAssinatura = 'TRIAL';
+        else if (st === 'active') {
+          statusAssinatura = 'ATIVA';
+          gracePeriodFim = null;
+        } else if (st === 'past_due') {
+          statusAssinatura = 'ATRASADA';
+          gracePeriodFim = new Date(
+            Date.now() + CARENCIA_INADIMPLENCIA_DIAS * 24 * 60 * 60 * 1000
+          ).toISOString();
+        } else if (st === 'unpaid' || st === 'paused') statusAssinatura = 'SUSPENSA';
+        else if (st === 'canceled') statusAssinatura = 'CANCELADA';
+
+        const unitAmount = obj?.items?.data?.[0]?.price?.unit_amount;
+        if (unitAmount !== undefined && unitAmount !== null) {
+          valorCobranca = converterCentavosGateway(unitAmount);
+        }
+      } else if (tipoEvento === 'checkout.session.completed') {
+        statusAssinatura = obj?.payment_status === 'no_payment_required' ? 'TRIAL' : 'ATIVA';
+        if (obj?.amount_total !== undefined && obj?.amount_total !== null && obj.amount_total > 0) {
+          valorCobranca = converterCentavosGateway(obj.amount_total);
+        }
+      } else {
+        return reply.status(200).send({ received: true, ignored: true });
+      }
+    } catch (err: any) {
+      return reply.status(400).send({ error: err.message });
+    }
+
+    const agora = new Date();
+    const competencia = `${agora.getUTCFullYear()}-${String(agora.getUTCMonth() + 1).padStart(2, '0')}`;
+    const proximoVencimento = obj?.current_period_end
+      ? new Date(Number(obj.current_period_end) * 1000).toISOString().substring(0, 10)
+      : new Date(Date.now() + (periodicidadeValida === 'ANUAL' ? 365 : 30) * 24 * 60 * 60 * 1000)
+          .toISOString()
+          .substring(0, 10);
+
+    const metodoPagamento = obj?.payment_method_types?.includes('pix') ? 'PIX' : 'CARTAO';
+    const valorBase = valorCobranca ?? obterValorPlano(planoValido, periodicidadeValida);
+    const valorMensalNormalizado = calcularMrrMensalizado(valorBase, periodicidadeValida);
+
+    const faturaPayload = faturaStatus
+      ? {
+          empresaId,
+          competencia,
+          valor: valorBase,
+          vencimento: obj?.due_date
+            ? new Date(Number(obj.due_date) * 1000).toISOString().substring(0, 10)
+            : agora.toISOString().substring(0, 10),
+          status: faturaStatus,
+          dataPagamento: faturaStatus === 'PAGA' ? agora.toISOString() : undefined,
+          metodoPagamento,
+          stripeInvoiceId: obj?.id ? String(obj.id) : undefined,
+          faturaUrl: obj?.hosted_invoice_url ? String(obj.hosted_invoice_url) : undefined,
+        }
+      : undefined;
+
+    await AssinaturasRepository.sincronizarEventoWebhook(
+      {
+        empresaId,
+        plano: planoValido,
+        periodicidade: periodicidadeValida,
+        status: statusAssinatura,
+        valorMensal: valorMensalNormalizado,
+        valorCobranca: valorBase,
+        metodoPagamento,
+        proximoVencimento,
+        trialFim: obj?.trial_end ? new Date(Number(obj.trial_end) * 1000).toISOString() : undefined,
+        gracePeriodFim,
+        cancelAtPeriodEnd:
+          obj?.cancel_at_period_end !== undefined ? Boolean(obj.cancel_at_period_end) : undefined,
+        stripeCustomerId: obj?.customer ? String(obj.customer) : undefined,
+        stripeSubscriptionId: obj?.subscription
+          ? String(obj.subscription)
+          : tipoEvento.startsWith('customer.subscription.') && obj?.id
+            ? String(obj.id)
+            : undefined,
+        stripePriceId: priceId,
+      },
+      faturaPayload
+    );
+
+    return reply.status(200).send({ received: true, evento: tipoEvento, statusAssinatura });
   });
 });
 
-server.post('/api/precificacao/calcular', { preHandler: [authenticate] }, async (request, reply) => {
-  if (request.user.role !== 'DONO') {
-    return reply.status(403).send({ error: 'Acesso restrito ao Dono.' });
+// -------------------------------------------------------------
+// FOUNDER SAAS METRICS (100% Agregado Real do PostgreSQL)
+// -------------------------------------------------------------
+
+server.get('/api/founder/metricas', { preHandler: [authenticate] }, async (request, reply) => {
+  if (request.user.role !== 'FOUNDER') {
+    return reply.status(403).send({ error: 'Acesso restrito ao perfil FOUNDER.' });
   }
-  try {
-    return calcularPrecificacao(request.body as ParametrosPrecificacao);
-  } catch (err: any) {
-    return reply.status(400).send({ error: err.message });
-  }
+
+  const query = request.query as { investimentoMarketing?: string };
+  const investimentoMkt =
+    query?.investimentoMarketing !== undefined && query.investimentoMarketing !== ''
+      ? Number(query.investimentoMarketing)
+      : null;
+
+  const resumo = await AssinaturasRepository.listarResumoFounder();
+  const cancelamentos = resumo.assinaturas.filter((a) => a.status === 'CANCELADA').length;
+  const ativas = resumo.assinaturas.filter((a) => a.status === 'ATIVA').length;
+
+  const { calcularMetricasFounderSaaS } = await import('@althus/shared');
+  const metricas = calcularMetricasFounderSaaS({
+    empresas: resumo.assinaturas,
+    cancelamentosNoPeriodo: cancelamentos,
+    investimentoMarketingPeriodo: Number.isFinite(investimentoMkt as number) ? investimentoMkt : null,
+    novosClientesNoPeriodo: Math.max(1, ativas),
+    dauCount: resumo.dauCount,
+    mauCount: resumo.mauCount,
+  });
+
+  return {
+    ...metricas,
+    resumoTrials: {
+      emTrialAtivo: resumo.totalEmpresasTrial,
+      trialExpirado: resumo.totalEmpresasTrialExpirado,
+      pagantesAtivos: ativas,
+    },
+  };
 });
 
-server.get('/api/alertas', { preHandler: [authenticate] }, async (request) => {
-  const empresaId = request.user.empresaId;
-  const empresa = db.empresas.get(empresaId);
-
-  const produtosEmpresa = Array.from(db.produtos.values()).filter(
-    (p) => p.empresaId === empresaId && !p.deletedAt
-  );
-  const vendasEmpresa = Array.from(db.vendas.values()).filter(
-    (v) => v.empresaId === empresaId && !v.deletedAt
-  );
-  const despesasEmpresa = Array.from(db.despesas.values()).filter(
-    (d) => d.empresaId === empresaId && !d.deletedAt
-  );
-
-  const hoje = new Date();
-  const inicioMes = new Date(hoje.getUTCFullYear(), hoje.getUTCMonth(), 1).toISOString();
-  const fimMes = new Date(hoje.getUTCFullYear(), hoje.getUTCMonth() + 1, 0, 23, 59, 59).toISOString();
-
-  const indicadores = calcularIndicadores({
-    vendas: vendasEmpresa,
-    despesas: despesasEmpresa,
-    produtos: produtosEmpresa,
-    saldoInicialCaixa: empresa?.saldoInicialCaixa || 0,
-    diasFuncionamentoMes: empresa?.diasFuncionamentoMes || 26,
-    retiradaMensalDono: empresa?.retiradaMensalDono,
-    periodoInicio: inicioMes,
-    periodoFim: fimMes,
-  });
-
-  return avaliarAlertas({
-    produtos: produtosEmpresa,
-    indicadoresAtuais: indicadores,
-    limiteDescontoDonoPercentual: empresa?.limiteDescontoOperador || 10,
-    diasDecorridosMes: hoje.getUTCDate(),
-    totalDiasMes: 30,
-  });
+// Endpoint protegido para execução do cron diário de trials (além do intervalo interno)
+server.post('/api/internal/cron/trials', async (request, reply) => {
+  const cronSecret = process.env.CRON_SECRET;
+  const provided = request.headers['x-cron-secret'];
+  if (!cronSecret || provided !== cronSecret) {
+    return reply.status(401).send({ error: 'Não autorizado.' });
+  }
+  const resultado = await executarCicloDiarioTrials();
+  return { sucesso: true, ...resultado };
 });
 
 // Endpoint de Diagnóstico de Conexão com o Supabase (Pooler & DB)
 server.get('/api/health/supabase', async (_request, reply) => {
   const status = await testSupabaseConnection();
-  return reply.status(status.ok ? 200 : 503).send(status);
+  return reply.status(status.ok ? 200 : 503).send({
+    ...status,
+    billingLiveEnabled: isBillingLiveEnabled(),
+    emailProviderConfigured: isEmailProviderConfigured(),
+  });
 });
+
+// Agendador diário interno (executa a cada 12 horas para expirar trials vencidos e enviar lembretes)
+if (isDatabaseConfigured()) {
+  const DOZE_HORAS_MS = 12 * 60 * 60 * 1000;
+  setInterval(() => {
+    executarCicloDiarioTrials().catch((err) => {
+      server.log.warn({ event: 'trial_scheduler_error', message: err.message });
+    });
+  }, DOZE_HORAS_MS).unref();
+}
 
 const PORT = Number(process.env.PORT) || 3333;
 const HOST = process.env.API_HOST || '0.0.0.0';
 
 try {
   await server.listen({ port: PORT, host: HOST });
-  // Usa o logger estruturado do Fastify em vez de console.log (regra seguranca-e-privacidade)
-  server.log.info({ event: 'server_start', port: PORT }, `ALTHUS SERVER iniciado na porta ${PORT}`);
+  server.log.info(
+    {
+      event: 'server_start',
+      port: PORT,
+      billingLiveEnabled: isBillingLiveEnabled(),
+      emailConfigured: isEmailProviderConfigured(),
+    },
+    `ALTHUS SERVER iniciado na porta ${PORT}`
+  );
 } catch (err) {
   server.log.error(err);
   process.exit(1);

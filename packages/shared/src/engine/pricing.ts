@@ -8,7 +8,7 @@
  *   Toda aritmética monetária usa Decimal.js para evitar erros de ponto flutuante.
  */
 
-import Decimal from 'decimal.js';
+import { Decimal } from 'decimal.js';
 
 import {
   ParametrosPrecificacao,

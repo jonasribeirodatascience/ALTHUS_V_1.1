@@ -1,0 +1,36 @@
+name: ALTHUS CI — Build e Testes
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Node 20 LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Compilar @althus/shared
+        run: npm run build --workspace=packages/shared
+
+      - name: Executar suíte de testes unitários (@althus/shared)
+        run: npm run test --workspace=packages/shared
+
+      - name: Compilar @althus/server
+        run: npm run build --workspace=packages/server
+
+      - name: Compilar @althus/client
+        run: npm run build --workspace=packages/client
+

@@ -1,0 +1,15 @@
+node_modules
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+packages/client/node_modules
+packages/client/dist
+packages/server/dist
+packages/shared/dist
+.agents
+*.log
+standalone_preview.html
+serve.py
+

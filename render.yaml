@@ -1,0 +1,57 @@
+services:
+  - type: web
+    name: althus-api
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: starter
+    healthCheckPath: /api/health/supabase
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "3333"
+      - key: API_HOST
+        value: 0.0.0.0
+      - key: BILLING_LIVE_ENABLED
+        value: "false"
+      - key: DATABASE_URL
+        sync: false
+      - key: DIRECT_URL
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: CORS_ORIGIN
+        sync: false
+      - key: CLIENT_URL
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: ENCRYPTION_KEY
+        sync: false
+      - key: BLIND_INDEX_PEPPER
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      - key: CRON_SECRET
+        sync: false
+      - key: STRIPE_SECRET_KEY
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET
+        sync: false
+      - key: STRIPE_PRICE_ESSENCIAL_MENSAL
+        sync: false
+      - key: STRIPE_PRICE_ESSENCIAL_ANUAL
+        sync: false
+      - key: STRIPE_PRICE_PROFISSIONAL_MENSAL
+        sync: false
+      - key: STRIPE_PRICE_PROFISSIONAL_ANUAL
+        sync: false
+      - key: STRIPE_PRICE_ENTERPRISE_MENSAL
+        sync: false
+      - key: STRIPE_PRICE_ENTERPRISE_ANUAL
+        sync: false
+

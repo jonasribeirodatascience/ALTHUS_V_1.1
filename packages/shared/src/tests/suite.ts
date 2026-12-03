@@ -10,16 +10,39 @@
 import {
   calcularPrecificacao,
   calcularIndicadores,
+  calcularEvolucaoDespesas12Meses,
+  calcularDreGerencial,
+  calcularMetricasFounder,
+  calcularMetricasFounderSaaS,
   avaliarAlertas,
   isValidCPF,
   isValidCNPJ,
   isValidDocument,
   formatBRL,
+  formatCompactBRL,
   formatPercent,
   parseBRL,
   validarValorReceita,
   validarValorDespesa,
+  converterCentavosGateway,
   calcularSaldoCaixa,
+  calcularTotalItemVenda,
+  calcularQuebraFechamentoCaixa,
+  calcularAmortizacaoTitulo,
+  obterCategoriasFaq,
+  obterFaqPublicado,
+  buscarFaq,
+  ITENS_FAQ_MVP,
+  CATALOGO_PLANOS_ALTHUS,
+  TRIAL_DURACAO_DIAS,
+  calcularValorAnualComDesconto,
+  calcularEquivalenteMensalAnual,
+  calcularEconomiaAnual,
+  calcularMrrMensalizado,
+  obterValorPlano,
+  avaliarAcessoAssinatura,
+  empresaPossuiFuncionalidade,
+  planoMinimoParaFuncionalidade,
   ProdutoDTO,
   DespesaDTO,
   VendaDTO,
@@ -406,10 +429,412 @@ assert(
   { esperado: 50.30, obtido: saldoCalculado }
 );
 
+// Cálculo de item de venda com Decimal.js (0.350 kg * R$ 40,00 - R$ 1,50 de desconto = R$ 12,50)
+const itemCalc = calcularTotalItemVenda(0.35, 40.0, 1.5);
+assert(
+  'calcularTotalItemVenda(0.35, 40.0, 1.5) retorna bruto 14.00 e líquido 12.50',
+  itemCalc.valorBrutoItem === 14.00 && itemCalc.valorLiquidoItem === 12.50,
+  { esperado: { valorBrutoItem: 14.00, valorLiquidoItem: 12.50 }, obtido: itemCalc }
+);
+
+// Fechamento de caixa com Decimal.js (Fundo 150.10 + Vendas 320.20 = 470.30 esperado; Contado 465.00 => Quebra -5.30)
+const fechamentoCalc = calcularQuebraFechamentoCaixa(150.10, 320.20, 465.00, 0);
+assert(
+  'calcularQuebraFechamentoCaixa apura esperado 470.30 e quebra -5.30 com precisão exata',
+  fechamentoCalc.dinheiroEsperado === 470.30 && fechamentoCalc.diferencaQuebra === -5.30,
+  { esperado: { dinheiroEsperado: 470.30, diferencaQuebra: -5.30 }, obtido: fechamentoCalc }
+);
+
+// Amortização de título a receber (fiado) com Decimal.js
+const amortParcial = calcularAmortizacaoTitulo(100.00, 39.90);
+assert(
+  'calcularAmortizacaoTitulo(100.00, 39.90) retorna saldo 60.10 e PAGO_PARCIAL',
+  amortParcial.novoSaldoRestante === 60.10 && amortParcial.novoStatus === 'PAGO_PARCIAL',
+  { esperado: { novoSaldoRestante: 60.10, novoStatus: 'PAGO_PARCIAL' }, obtido: amortParcial }
+);
+
+const amortTotal = calcularAmortizacaoTitulo(60.10, 60.10);
+assert(
+  'calcularAmortizacaoTitulo(60.10, 60.10) retorna saldo 0.00 e PAGO_TOTAL',
+  amortTotal.novoSaldoRestante === 0 && amortTotal.novoStatus === 'PAGO_TOTAL',
+  { esperado: { novoSaldoRestante: 0, novoStatus: 'PAGO_TOTAL' }, obtido: amortTotal }
+);
+
+let rejeitouAmortMaiorQueSaldo = false;
+try {
+  calcularAmortizacaoTitulo(50.00, 50.01);
+} catch {
+  rejeitouAmortMaiorQueSaldo = true;
+}
+assert(
+  'calcularAmortizacaoTitulo rejeita pagamento maior que o saldo devedor',
+  rejeitouAmortMaiorQueSaldo
+);
+
+// ============================================================================
+// 7. TESTES DO PLANO DE IMPLEMENTAÇÃO 2 (V-07, V-08, V-13, V-14, V-15, V-16)
+// ============================================================================
+logTeste('\n--- 7. Testes do Plano 2 (Abreviação V-08, Evolução 12m V-07, DRE V-13, Indicadores V-14 e Founder V-16) ---');
+
+// V-08: Extremos em formatCompactBRL
+const cZero = formatCompactBRL(0);
+assert('V-08: formatCompactBRL(0) exibe R$ 0,00 sem abreviação', cZero.compactFull === 'R$ 0,00' && !cZero.isNegative);
+
+const cNeg = formatCompactBRL(-12345.67, 100000);
+assert(
+  'V-08: formatCompactBRL(-12345.67) preserva sinal − e valor completo',
+  cNeg.isNegative && cNeg.sign === '−' && cNeg.numericText === '12.345,67',
+  { esperado: '−R$ 12.345,67', obtido: cNeg.compactFull }
+);
+
+const cMil = formatCompactBRL(1200, 1000);
+assert(
+  'V-08: formatCompactBRL(1200, 1000) abrevia para R$ 1,2 mil mantendo tooltip R$ 1.200,00',
+  cMil.numericText === '1,2 mil' && cMil.fullTooltip.includes('1.200,00'),
+  { esperado: '1,2 mil', obtido: cMil.numericText }
+);
+
+const cMi = formatCompactBRL(3400000);
+assert(
+  'V-08: formatCompactBRL(3400000) abrevia para 3,4 mi',
+  cMi.numericText === '3,4 mi' && cMi.isAbbreviated,
+  { esperado: '3,4 mi', obtido: cMi.numericText }
+);
+
+const cBi = formatCompactBRL(9999999999.99);
+assert(
+  'V-08: formatCompactBRL(9999999999.99) abrevia bilhões e preserva R$ 9.999.999.999,99 no tooltip',
+  cBi.isAbbreviated && cBi.fullTooltip.includes('9.999.999.999,99'),
+  { esperado: '9.999.999.999,99 no tooltip', obtido: cBi.fullTooltip }
+);
+
+// V-14: Capital de Giro, EBITDA (gerencial) e Lucro Líquido (gerencial)
+// Em ind: Saldo Caixa = 200 (inicial) + 500 (entradas) - 0 (pagas) = 700
+// Estoque a custo = (5 * 30) + (20 * 40) = 150 + 800 = 950
+// Contas a pagar pendentes = 1000
+// Capital de Giro = 700 + 0 + 950 - 1000 = 650.00
+assert(
+  'V-14: Capital de Giro deve ser R$ 650,00',
+  ind.capitalDeGiro.valor === 650.00,
+  { esperado: 650.00, obtido: ind.capitalDeGiro.valor }
+);
+assert(
+  'V-14: EBITDA (gerencial) deve ser -R$ 800,00 com estado ASSUMIDO quando depreciação não informada',
+  ind.ebitdaGerencial.valor === -800.00 && ind.ebitdaGerencial.estado === 'ASSUMIDO',
+  { esperado: { valor: -800.00, estado: 'ASSUMIDO' }, obtido: ind.ebitdaGerencial }
+);
+assert(
+  'V-14: Lucro líquido (gerencial) deve descontar retirada do dono (-800 - 500 = -1300)',
+  ind.lucroLiquidoGerencial.valor === -1300.00,
+  { esperado: -1300.00, obtido: ind.lucroLiquidoGerencial.valor }
+);
+
+// V-07: Evolução mensal de despesas de 12 meses (inclusive meses zerados)
+const evol12 = calcularEvolucaoDespesas12Meses(despesasMock, '2026-10-20T00:00:00Z');
+assert(
+  'V-07: calcularEvolucaoDespesas12Meses retorna exatamente 12 meses (incluindo zerados)',
+  evol12.meses.length === 12 && evol12.meses[11].fixas === 1000.00 && evol12.meses[0].total === 0,
+  { esperado: 12, obtido: evol12.meses.length }
+);
+
+// V-13: DRE Gerencial
+const dre = calcularDreGerencial({
+  vendasAtual: vendasMock,
+  despesasAtual: despesasMock,
+  vendasAnterior: [],
+  despesasAnterior: [],
+  retiradaMensalDono: 500.00,
+});
+const linhaRecLiq = dre.linhas.find((l) => l.id === 'receita_liquida');
+const linhaEbitda = dre.linhas.find((l) => l.id === 'ebitda_gerencial');
+const linhaLucroLiq = dre.linhas.find((l) => l.id === 'lucro_liquido_gerencial');
+
+assert(
+  'V-13: DRE calcula Receita Líquida (500), EBITDA (-800) e Lucro Líquido Gerencial (-1300)',
+  linhaRecLiq?.valorAtual === 500.00 &&
+    linhaEbitda?.valorAtual === -800.00 &&
+    linhaLucroLiq?.valorAtual === -1300.00 &&
+    dre.avisoFixo === 'Demonstração gerencial, não substitui a contabilidade'
+);
+
+// V-16: Métricas do Founder e alerta de dado faltante (V-15) no CAC
+const founderMetrics = calcularMetricasFounder({
+  empresas: [
+    { plano: 'PROFISSIONAL', status: 'ATIVA' },
+    { plano: 'ENTERPRISE', status: 'ATIVA' },
+    { plano: 'ESSENCIAL', status: 'SUSPENSA' },
+  ],
+  cancelamentosNoPeriodo: 1,
+  investimentoMarketingPeriodo: undefined,
+  novosClientesNoPeriodo: 2,
+  dauCount: 18,
+  mauCount: 45,
+});
+assert(
+  'V-16: Founder MRR = 197 + 397 = 594 e ARR = 7128, CAC em estado INCOMPLETO sem investimento Mkt',
+  founderMetrics.mrr.valor === 594.00 &&
+    founderMetrics.arr.valor === 7128.00 &&
+    founderMetrics.cac.estado === 'INCOMPLETO' &&
+    founderMetrics.cac.disponivel === false
+);
+
+// ============================================================================
+// 8. TESTES DA CENTRAL DE AJUDA / FAQ DESACOPLADO (MVP v1.1)
+// ============================================================================
+logTeste('\n--- 8. Testes da Central de Ajuda e Motor de Busca do FAQ ---');
+
+const categoriasFaq = obterCategoriasFaq();
+assert(
+  'FAQ: Deve conter exatamente as 9 categorias essenciais especificadas no MVP',
+  categoriasFaq.length === 9,
+  { esperado: 9, obtido: categoriasFaq.length }
+);
+
+const faqPublicado = obterFaqPublicado();
+assert(
+  'FAQ (Regra 3): obterFaqPublicado() retorna exatamente 33 perguntas publicadas e omite rascunhos',
+  faqPublicado.length === 33 &&
+    faqPublicado.every((item) => item.statusPublicacao === 'PUBLICADO') &&
+    ITENS_FAQ_MVP.length > 33,
+  { esperado: 33, obtido: faqPublicado.length }
+);
+
+const idsUnicos = new Set(ITENS_FAQ_MVP.map((i) => i.id));
+assert(
+  'FAQ: Todos os itens do catálogo possuem identificador único',
+  idsUnicos.size === ITENS_FAQ_MVP.length,
+  { esperado: ITENS_FAQ_MVP.length, obtido: idsUnicos.size }
+);
+
+const buscaCompleta = buscarFaq('', 'TODAS');
+assert(
+  'FAQ: Contagem por categoria respeita a distribuição 4+4+4+4+4+4+3+3+3',
+  buscaCompleta.contagemPorCategoria['sobre-althus'] === 4 &&
+    buscaCompleta.contagemPorCategoria['cadastro-acesso'] === 4 &&
+    buscaCompleta.contagemPorCategoria['planos-pagamentos'] === 4 &&
+    buscaCompleta.contagemPorCategoria['pdv-vendas'] === 4 &&
+    buscaCompleta.contagemPorCategoria['importacao-planilhas'] === 4 &&
+    buscaCompleta.contagemPorCategoria['indicadores-metas'] === 4 &&
+    buscaCompleta.contagemPorCategoria['seguranca-privacidade'] === 3 &&
+    buscaCompleta.contagemPorCategoria['educacao-empresarial'] === 3 &&
+    buscaCompleta.contagemPorCategoria['suporte-atendimento'] === 3,
+  {
+    esperado: '4,4,4,4,4,4,3,3,3',
+    obtido: JSON.stringify(buscaCompleta.contagemPorCategoria),
+  }
+);
+
+const buscaSemAcento = buscarFaq('ponto de equilibrio', 'TODAS');
+assert(
+  'FAQ: Busca por palavras-chave ignora acentos e caixa ("ponto de equilibrio")',
+  buscaSemAcento.totalEncontrados >= 1 &&
+    buscaSemAcento.itens.some((i) => i.id === 'faq-indicadores-01'),
+  { esperado: '>= 1 incluindo faq-indicadores-01', obtido: buscaSemAcento.totalEncontrados }
+);
+
+const buscaCategoriaEspecifica = buscarFaq('xml', 'importacao-planilhas');
+assert(
+  'FAQ: Busca combinada por termo ("xml") e categoria ("importacao-planilhas") filtra resultados',
+  buscaCategoriaEspecifica.totalEncontrados >= 1 &&
+    buscaCategoriaEspecifica.itens.every((i) => i.categoriaId === 'importacao-planilhas')
+);
+
+const buscaRascunho = buscarFaq('chatbot', 'TODAS');
+assert(
+  'FAQ (Regra 3): Busca por palavra-chave de item em RASCUNHO retorna 0 resultados',
+  buscaRascunho.totalEncontrados === 0,
+  { esperado: 0, obtido: buscaRascunho.totalEncontrados }
+);
+
+// ============================================================================
+// 9. TESTES DE ASSINATURAS E GATEWAY DE PAGAMENTO (V-18 e V-16)
+// ============================================================================
+logTeste('\n--- 9. Testes de Integração de Pagamentos / Assinaturas (V-18 e V-16) ---');
+
+assert(
+  'V-18: converterCentavosGateway(14990) converte centavos para exatamente R$ 149,90',
+  converterCentavosGateway(14990) === 149.90,
+  { esperado: 149.90, obtido: converterCentavosGateway(14990) }
+);
+
+assert(
+  'V-18: converterCentavosGateway(0) retorna 0.00 sem erro',
+  converterCentavosGateway(0) === 0,
+  { esperado: 0, obtido: converterCentavosGateway(0) }
+);
+
+let rejeitouCentavosNegativos = false;
+try {
+  converterCentavosGateway(-100);
+} catch {
+  rejeitouCentavosNegativos = true;
+}
+assert(
+  'V-18: converterCentavosGateway rejeita valor negativo do gateway',
+  rejeitouCentavosNegativos,
+  { esperado: true, obtido: rejeitouCentavosNegativos }
+);
+
+const saasAgregado = calcularMetricasFounderSaaS({
+  empresas: [
+    { plano: 'ESSENCIAL', status: 'ATIVA', valorMensal: 89.90 },
+    { plano: 'PROFISSIONAL', status: 'ATIVA', valorMensal: 149.90 },
+    { plano: 'ENTERPRISE', status: 'ATIVA', valorMensal: 299.90 },
+    { plano: 'PROFISSIONAL', status: 'ATRASADA', valorMensal: 149.90 },
+  ],
+  cancelamentosNoPeriodo: 1,
+  investimentoMarketingPeriodo: 1200.00,
+  novosClientesNoPeriodo: 3,
+  dauCount: 95,
+  mauCount: 210,
+});
+
+// MRR = 89.90 + 149.90 + 299.90 = 539.70; ARR = 539.70 * 12 = 6476.40; CAC = 1200 / 3 = 400.00
+// Churn = 1 / (3 + 1) * 100 = 25.00%; Ticket Médio = 539.70 / 3 = 179.90; LTV = 179.90 / 0.25 = 719.60
+assert(
+  'V-16: calcularMetricasFounderSaaS apura MRR (539.70), ARR (6476.40), Churn (25%), LTV (719.60) e CAC (400.00) via Decimal.js',
+  saasAgregado.mrr.valor === 539.70 &&
+    saasAgregado.arr.valor === 6476.40 &&
+    saasAgregado.assinaturasAtivas.valor === 3 &&
+    saasAgregado.churnPct.valor === 25.00 &&
+    saasAgregado.ltv.valor === 719.60 &&
+    saasAgregado.cac.valor === 400.00 &&
+    saasAgregado.cac.estado === 'OK',
+  {
+    esperado: { mrr: 539.70, arr: 6476.40, churnPct: 25.00, ltv: 719.60, cac: 400.00 },
+    obtido: {
+      mrr: saasAgregado.mrr.valor,
+      arr: saasAgregado.arr.valor,
+      churnPct: saasAgregado.churnPct.valor,
+      ltv: saasAgregado.ltv.valor,
+      cac: saasAgregado.cac.valor,
+    },
+  }
+);
+
+// ============================================================================
+// 11. TESTES DO MOTOR DE TRIAL (30 DIAS), PLANOS ANUAIS E ENTITLEMENTS
+// ============================================================================
+logTeste('\n--- 11. Testes de Trial (30 dias), Planos Anuais e Bloqueio por Plano ---');
+
+assert(
+  'TRIAL-01: Duração oficial do período de teste é 30 dias',
+  TRIAL_DURACAO_DIAS === 30,
+  { esperado: 30, obtido: TRIAL_DURACAO_DIAS }
+);
+
+assert(
+  'TRIAL-02: Planos Anuais com 2 meses grátis (Essencial R$ 970, Profissional R$ 1.970, Enterprise R$ 3.970)',
+  obterValorPlano('ESSENCIAL', 'ANUAL') === 970.0 &&
+    obterValorPlano('PROFISSIONAL', 'ANUAL') === 1970.0 &&
+    obterValorPlano('ENTERPRISE', 'ANUAL') === 3970.0 &&
+    calcularValorAnualComDesconto(197.0) === 1970.0 &&
+    calcularEconomiaAnual(197.0, 1970.0) === 394.0 &&
+    calcularEquivalenteMensalAnual(1970.0) === 164.17 &&
+    calcularMrrMensalizado(1970.0, 'ANUAL') === 164.17 &&
+    CATALOGO_PLANOS_ALTHUS.length === 3,
+  {
+    esperado: { ess: 970, prof: 1970, ent: 3970, eqProf: 164.17 },
+    obtido: {
+      ess: obterValorPlano('ESSENCIAL', 'ANUAL'),
+      prof: obterValorPlano('PROFISSIONAL', 'ANUAL'),
+      ent: obterValorPlano('ENTERPRISE', 'ANUAL'),
+      eqProf: calcularEquivalenteMensalAnual(1970.0),
+    },
+  }
+);
+
+const baseNow = new Date('2026-12-01T12:00:00.000Z');
+const trialFimDia30 = new Date(baseNow.getTime() + 30 * 24 * 60 * 60 * 1000).toISOString();
+const trialDia15 = new Date(baseNow.getTime() + 15 * 24 * 60 * 60 * 1000);
+const trialDia31 = new Date(baseNow.getTime() + 31 * 24 * 60 * 60 * 1000);
+
+const avalTrialAtivo = avaliarAcessoAssinatura(
+  { plano: 'ENTERPRISE', status: 'TRIAL', trialFim: trialFimDia30 },
+  trialDia15
+);
+assert(
+  'TRIAL-03: No dia 15 do Trial, restam 15 dias e 100% das funcionalidades + operadores ilimitados estão liberados',
+  avalTrialAtivo.statusEfetivo === 'TRIAL' &&
+    avalTrialAtivo.acessoPermitido === true &&
+    avalTrialAtivo.emPeriodoTeste === true &&
+    avalTrialAtivo.diasRestantesTrial === 15 &&
+    avalTrialAtivo.limiteOperadores === null &&
+    avalTrialAtivo.funcionalidadesLiberadas.includes('NFE_XML') &&
+    avalTrialAtivo.funcionalidadesLiberadas.includes('DRE_GERENCIAL'),
+  { esperado: { dias: 15, permitido: true }, obtido: avalTrialAtivo }
+);
+
+const avalTrialExpirado = avaliarAcessoAssinatura(
+  { plano: 'ENTERPRISE', status: 'TRIAL', trialFim: trialFimDia30 },
+  trialDia31
+);
+assert(
+  'TRIAL-04: No dia 31 sem assinatura, Trial expira automaticamente (acessoPermitido = false, TRIAL_EXPIRADO)',
+  avalTrialExpirado.statusEfetivo === 'TRIAL_EXPIRADO' &&
+    avalTrialExpirado.acessoPermitido === false &&
+    avalTrialExpirado.motivoBloqueio === 'TRIAL_EXPIRADO' &&
+    avalTrialExpirado.diasRestantesTrial === 0,
+  { esperado: 'TRIAL_EXPIRADO', obtido: avalTrialExpirado }
+);
+
+const assinaturaEssencial = { plano: 'ESSENCIAL' as const, status: 'ATIVA' as const };
+const assinaturaProfissional = { plano: 'PROFISSIONAL' as const, status: 'ATIVA' as const };
+const assinaturaEnterprise = { plano: 'ENTERPRISE' as const, status: 'ATIVA' as const };
+
+assert(
+  'TRIAL-05: Pós-trial Essencial libera PDV/Estoque, bloqueia DRE/Operadores/NF-e',
+  empresaPossuiFuncionalidade(assinaturaEssencial, 'PDV') === true &&
+    empresaPossuiFuncionalidade(assinaturaEssencial, 'DRE_GERENCIAL') === false &&
+    empresaPossuiFuncionalidade(assinaturaEssencial, 'OPERADORES') === false &&
+    empresaPossuiFuncionalidade(assinaturaEssencial, 'NFE_XML') === false &&
+    avaliarAcessoAssinatura(assinaturaEssencial).limiteOperadores === 0,
+  { esperado: true, obtido: avaliarAcessoAssinatura(assinaturaEssencial).limiteOperadores }
+);
+
+assert(
+  'TRIAL-06: Pós-trial Profissional libera DRE/Precificação/Operadores (até 5), bloqueia NF-e XML',
+  empresaPossuiFuncionalidade(assinaturaProfissional, 'DRE_GERENCIAL') === true &&
+    empresaPossuiFuncionalidade(assinaturaProfissional, 'PRECIFICACAO') === true &&
+    empresaPossuiFuncionalidade(assinaturaProfissional, 'NFE_XML') === false &&
+    avaliarAcessoAssinatura(assinaturaProfissional).limiteOperadores === 5,
+  { esperado: 5, obtido: avaliarAcessoAssinatura(assinaturaProfissional).limiteOperadores }
+);
+
+assert(
+  'TRIAL-07: Pós-trial Enterprise libera NF-e XML e operadores ilimitados; planoMinimoParaFuncionalidade correto',
+  empresaPossuiFuncionalidade(assinaturaEnterprise, 'NFE_XML') === true &&
+    avaliarAcessoAssinatura(assinaturaEnterprise).limiteOperadores === null &&
+    planoMinimoParaFuncionalidade('PDV') === 'ESSENCIAL' &&
+    planoMinimoParaFuncionalidade('DRE_GERENCIAL') === 'PROFISSIONAL' &&
+    planoMinimoParaFuncionalidade('NFE_XML') === 'ENTERPRISE',
+  { esperado: 'ENTERPRISE', obtido: planoMinimoParaFuncionalidade('NFE_XML') }
+);
+
+const saasComTrial = calcularMetricasFounderSaaS({
+  empresas: [
+    { plano: 'PROFISSIONAL', status: 'TRIAL', valorMensal: 0 },
+    { plano: 'ESSENCIAL', status: 'ATIVA', valorMensal: 97.0 },
+  ],
+  cancelamentosNoPeriodo: 0,
+  novosClientesNoPeriodo: 1,
+  dauCount: 10,
+  mauCount: 20,
+});
+assert(
+  'TRIAL-08: Empresas em TRIAL gratuito não inflam MRR pago no Painel Founder',
+  saasComTrial.mrr.valor === 97.0 && saasComTrial.assinaturasAtivas.valor === 1,
+  { esperado: { mrr: 97, ativas: 1 }, obtido: { mrr: saasComTrial.mrr.valor, ativas: saasComTrial.assinaturasAtivas.valor } }
+);
+
 logTeste('\n======================================================');
 const total = resultados.length;
 const sucessos = resultados.filter((r) => r.sucesso).length;
 logTeste(`TOTAL DE TESTES: ${total} | APROVADOS: ${sucessos} | FALHAS: ${total - sucessos}`);
 logTeste('======================================================\n');
+
+if (sucessos < total) {
+  process.exitCode = 1;
+}
 
 export { resultados };

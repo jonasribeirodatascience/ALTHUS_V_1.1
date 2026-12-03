@@ -10,21 +10,33 @@ export const ImportacaoView: React.FC<ImportacaoViewProps> = ({ onSimularImporta
     if (onSimularImportacao) {
       onSimularImportacao();
     } else {
-      alert('Importação executada com sucesso! Vendas registradas e estoque atualizado.');
+      alert(
+        'Planilha importada com sucesso! As vendas foram adicionadas ao painel e o saldo em estoque foi atualizado.'
+      );
     }
   };
 
   return (
-    <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm max-w-xl mx-auto text-center space-y-4">
-      <FileSpreadsheet className="w-12 h-12 text-emerald-700 mx-auto" />
-      <h3 className="font-bold text-slate-900 text-lg">Importar Vendas por CSV ou Excel</h3>
-      <p className="text-xs text-slate-500">Mapeamento dinâmico de colunas e baixa automática de estoque.</p>
-      <button
-        onClick={handleSimular}
-        className="px-4 py-2 bg-emerald-700 text-white rounded-lg text-xs font-semibold hover:bg-emerald-800 transition shadow-sm"
-      >
-        Simular Importação
-      </button>
+    <div className="althus-card p-8 max-w-xl mx-auto text-center space-y-4">
+      <div className="w-14 h-14 rounded-2xl bg-[#DBEAFE] text-[#0056B3] flex items-center justify-center mx-auto">
+        <FileSpreadsheet className="w-7 h-7" strokeWidth={1.8} />
+      </div>
+      <h2 className="font-bold text-[#1E293B] text-lg">
+        Importar Histórico de Vendas por Planilha
+      </h2>
+      <p className="text-xs text-[#64748B] leading-relaxed">
+        Traga vendas anotadas em planilhas Excel ou de outros sistemas para atualizar seus
+        indicadores financeiros e dar baixa automática nas quantidades em estoque.
+      </p>
+      <div className="pt-2">
+        <button
+          type="button"
+          onClick={handleSimular}
+          className="px-5 py-2.5 min-h-[44px] bg-[#0056B3] hover:bg-[#004494] text-white rounded-xl text-xs font-bold transition shadow-sm"
+        >
+          Selecionar Planilha de Vendas
+        </button>
+      </div>
     </div>
   );
 };

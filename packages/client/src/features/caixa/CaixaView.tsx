@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Receipt } from 'lucide-react';
 import { FechamentoCaixaDTO, UserRole, formatBRL } from '@althus/shared';
+import { IndicatorExplainer } from '../../components/IndicatorExplainer';
 
 export interface CaixaViewProps {
   role: UserRole;
@@ -15,26 +16,26 @@ export const CaixaView: React.FC<CaixaViewProps> = ({
   const [dinheiroContado, setDinheiroContado] = useState<string>('');
 
   const handleConfirmar = () => {
-    const contado = parseFloat(dinheiroContado) || 0;
-    const diferenca = contado - (fundoTroco + 149.90);
+    const contado = parseFloat(dinheiroContado.replace(',', '.')) || 0;
+    const diferenca = contado - (fundoTroco + 149.9);
 
     const novoFechamento: FechamentoCaixaDTO = {
       id: `fc-${Date.now()}`,
       empresaId: 'demo',
       usuarioId: 'u1',
-      usuarioNome: role === 'DONO' ? 'Carlos Dono' : 'Mariana Operadora',
+      usuarioNome: role === 'DONO' ? 'João Silva' : 'Mariana Costa',
       dataFechamento: new Date().toISOString().substring(0, 10),
       fundoTrocoInformado: fundoTroco,
-      totalVendasDinheiro: 149.90,
+      totalVendasDinheiro: 149.9,
       totalVendasPix: 0,
       totalVendasDebito: 0,
       totalVendasCredito: 0,
       totalVendasPrazo: 0,
       totalSaidasDinheiro: 0,
       totalCancelamentos: 0,
-      totalDescontos: 9.90,
+      totalDescontos: 9.9,
       numeroVendas: 1,
-      dinheiroEsperado: fundoTroco + 149.90,
+      dinheiroEsperado: fundoTroco + 149.9,
       dinheiroContado: contado,
       diferencaQuebra: diferenca,
       status: 'FECHADO',
@@ -43,53 +44,68 @@ export const CaixaView: React.FC<CaixaViewProps> = ({
 
     onConfirmFechamento(novoFechamento);
     alert(
-      `Caixa fechado com sucesso!\nEsperado: ${formatBRL(fundoTroco + 149.90)}\nContado: ${formatBRL(contado)}\nDiferença: ${formatBRL(diferenca)}`
+      `Fechamento de caixa registrado!\nValor esperado na gaveta: ${formatBRL(fundoTroco + 149.9)}\nValor contado: ${formatBRL(contado)}\nDiferença apurada: ${formatBRL(diferenca)}`
     );
     setDinheiroContado('');
   };
 
   return (
-    <div className="space-y-6 max-w-4xl mx-auto">
-      <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm space-y-4">
-        <h3 className="font-bold text-slate-900 text-lg flex items-center space-x-2">
-          <Receipt className="w-5 h-5 text-emerald-700" />
-          <span>Fechamento de Caixa do Dia (Conferência Cega)</span>
-        </h3>
-        <p className="text-xs text-slate-500">
-          Informe o fundo de troco e o total de dinheiro contado na gaveta para calcular a diferença (quebra/sobra).
-        </p>
+    <div className="max-w-2xl mx-auto">
+      <div className="althus-card p-6 space-y-5">
+        <div className="flex items-start gap-3.5 border-b border-[#EDF2F7] pb-4">
+          <div className="w-11 h-11 rounded-full bg-[#0056B3] text-white flex items-center justify-center shrink-0">
+            <Receipt className="w-5 h-5" strokeWidth={1.8} />
+          </div>
+          <div>
+            <div className="flex items-center gap-1.5">
+              <h2 className="font-bold text-[#1E293B] text-lg">
+                Fechamento e Conferência de Caixa do Dia
+              </h2>
+              <IndicatorExplainer
+                titulo="Conferência de Caixa (Sobra ou Falta)"
+                significado="Compara o dinheiro que o sistema registrou nas vendas em espécie com o valor real contado na gaveta no fim do expediente."
+                comoCalculado="Diferença de Caixa = Dinheiro Contado na Gaveta − (Fundo de Troco Inicial + Vendas em Dinheiro − Saídas em Espécie)."
+              />
+            </div>
+            <p className="text-xs text-[#64748B] mt-0.5">
+              Informe o valor inicial de troco e o total em cédulas/moedas contado na gaveta ao
+              encerrar o turno.
+            </p>
+          </div>
+        </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <label className="text-xs font-semibold text-slate-700 block mb-1">
-              Fundo de Troco Inicial (R$)
+            <label className="text-xs font-semibold text-[#1E293B] block mb-1.5">
+              Fundo de Troco na Abertura (R$)
             </label>
             <input
               type="number"
               value={fundoTroco}
-              onChange={(e) => setFundoTroco(parseFloat(e.target.value) || 0)}
-              className="w-full p-2.5 border border-slate-300 rounded-lg text-sm font-mono font-bold"
+              onChange={(e) => setFundoTroco(Math.max(0, parseFloat(e.target.value) || 0))}
+              className="w-full px-3.5 py-2.5 min-h-[44px] border border-[#E2E8F0] rounded-lg text-sm font-bold text-[#1E293B] focus:outline-none focus:border-[#0056B3]"
             />
           </div>
           <div>
-            <label className="text-xs font-semibold text-slate-700 block mb-1">
-              Dinheiro em Espécie Contado na Gaveta (R$)
+            <label className="text-xs font-semibold text-[#1E293B] block mb-1.5">
+              Dinheiro Contado na Gaveta (R$)
             </label>
             <input
               type="number"
               placeholder="Ex: 249.90"
               value={dinheiroContado}
               onChange={(e) => setDinheiroContado(e.target.value)}
-              className="w-full p-2.5 border border-slate-300 rounded-lg text-sm font-mono font-bold"
+              className="w-full px-3.5 py-2.5 min-h-[44px] border border-[#E2E8F0] rounded-lg text-sm font-bold text-[#1E293B] focus:outline-none focus:border-[#0056B3]"
             />
           </div>
         </div>
 
         <button
+          type="button"
           onClick={handleConfirmar}
-          className="w-full py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-bold transition"
+          className="w-full py-3 min-h-[44px] bg-[#0056B3] hover:bg-[#004494] text-white rounded-xl text-xs font-bold transition shadow-sm"
         >
-          Confirmar Fechamento de Caixa
+          Confirmar Fechamento do Turno
         </button>
       </div>
     </div>
