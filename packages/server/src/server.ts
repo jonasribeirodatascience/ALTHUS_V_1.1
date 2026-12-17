@@ -2000,6 +2000,9 @@ server.post('/api/internal/cron/trials', async (request, reply) => {
 // Endpoint de Diagnóstico de Conexão com o Supabase (Pooler & DB)
 server.get('/api/health/supabase', async (_request, reply) => {
   const status = await testSupabaseConnection();
+  if (!status.ok) {
+    server.log.error({ event: 'supabase_health_failed', reason: status.message });
+  }
   return reply.status(status.ok ? 200 : 503).send({
     ...status,
     billingLiveEnabled: isBillingLiveEnabled(),

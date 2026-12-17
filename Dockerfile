@@ -3,7 +3,7 @@
 # Build multi-stage a partir da raiz do monorepo
 # ==============================================================================
 
-FROM node:20-alpine AS builder
+FROM node:22-alpine AS builder
 WORKDIR /app
 
 # Copia manifestos do monorepo para aproveitar cache de camadas
@@ -28,7 +28,7 @@ RUN npm prune --omit=dev
 # ------------------------------------------------------------------------------
 # Stage Final de Produção (imagem mínima, usuário não-root)
 # ------------------------------------------------------------------------------
-FROM node:20-alpine AS runner
+FROM node:22-alpine AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production

@@ -14,9 +14,15 @@ import dotenv from 'dotenv';
 dotenv.config({ path: '../../.env' });
 dotenv.config();
 
-const SUPABASE_URL = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || '';
-const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
-const DATABASE_URL = process.env.DATABASE_URL || '';
+const SUPABASE_URL = (process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || '')
+  .trim()
+  .replace(/^["']|["']$/g, '');
+const SUPABASE_SERVICE_ROLE_KEY = (process.env.SUPABASE_SERVICE_ROLE_KEY || '')
+  .trim()
+  .replace(/^["']|["']$/g, '');
+const DATABASE_URL = (process.env.DATABASE_URL || '')
+  .trim()
+  .replace(/^["']|["']$/g, '');
 
 /**
  * Cliente Supabase com privilégios administrativos (Service Role).
