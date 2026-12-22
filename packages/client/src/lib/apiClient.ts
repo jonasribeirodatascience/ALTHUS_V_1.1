@@ -28,15 +28,26 @@ export class ApiError extends Error {
 }
 
 export function getApiBaseUrl(): string {
-  const envUrl = (import.meta as any).env?.VITE_API_URL as string | undefined;
-  if (!envUrl) return '';
-  const trimmed = envUrl.replace(/\/+$/, '');
-  const isLocal =
-    trimmed.startsWith('http://localhost') || trimmed.startsWith('http://127.0.0.1');
-  if (!isLocal && !trimmed.startsWith('https://')) {
-    throw new Error('Configuração insegura: a comunicação com a API exige protocolo HTTPS.');
+  const envUrl = ((import.meta as any).env?.VITE_API_URL as string | undefined)?.trim();
+  if (envUrl) {
+    const trimmed = envUrl.replace(/\/+$/, '');
+    const isLocal =
+      trimmed.startsWith('http://localhost') || trimmed.startsWith('http://127.0.0.1');
+    if (!isLocal && !trimmed.startsWith('https://')) {
+      throw new Error('Configuração insegura: a comunicação com a API exige protocolo HTTPS.');
+    }
+    return trimmed;
   }
-  return trimmed;
+
+  // Fallback seguro de produção caso VITE_API_URL não esteja injetada no build
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname.toLowerCase();
+    if (host === 'app.althus.site' || host === 'althus.site' || host === 'www.althus.site' || host.endsWith('.vercel.app')) {
+      return 'https://api.althus.site';
+    }
+  }
+
+  return '';
 }
 
 export async function apiRequest<T = any>(
