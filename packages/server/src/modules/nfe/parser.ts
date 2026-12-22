@@ -3,12 +3,22 @@
  * Processamento seguro (anti-XXE) de notas fiscais eletrônicas de fornecedores.
  */
 
-import { NfeCompraDTO, ItemNfeDTO, DuplicataNfeDTO } from '@althus/shared';
+import { Decimal, NfeCompraDTO, ItemNfeDTO, DuplicataNfeDTO, roundCurrency } from '@althus/shared';
+
+function decodificarEntidadesXml(texto: string): string {
+  return texto
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .trim();
+}
 
 function extrairTag(xml: string, tag: string): string {
   const regex = new RegExp(`<${tag}[^>]*>([\\s\\S]*?)<\\/${tag}>`, 'i');
   const match = xml.match(regex);
-  return match ? match[1].trim() : '';
+  return match ? decodificarEntidadesXml(match[1]) : '';
 }
 
 function extrairTodasTags(xml: string, tag: string): string[] {
@@ -21,18 +31,33 @@ function extrairTodasTags(xml: string, tag: string): string[] {
   return matches;
 }
 
+function parseXmlDecimal(raw: string, decimals = 2): number {
+  const limpo = raw.trim().replace(',', '.');
+  if (!limpo) return 0;
+  try {
+    const d = new Decimal(limpo);
+    if (!d.isFinite()) return 0;
+    return decimals === 2 ? roundCurrency(d) : d.toDecimalPlaces(decimals, Decimal.ROUND_HALF_UP).toNumber();
+  } catch {
+    return 0;
+  }
+}
+
 /**
- * Faz o parsing seguro do XML de NF-e (Modelo 55)
+ * Faz o parsing seguro do XML de NF-e (Modelo 55 / NFC-e Modelo 65)
  */
-export function extrairDadosNfeXml(xmlConteudo: string): NfeCompraDTO {
+export function extrairDadosNfeXml(xmlBruto: string): NfeCompraDTO {
+  const xmlConteudo = xmlBruto.replace(/^\uFEFF/, '');
+
   // Prevenção contra XML External Entity (XXE)
   if (xmlConteudo.includes('<!ENTITY') || xmlConteudo.includes('<!DOCTYPE')) {
     throw new Error('Arquivo XML inválido ou não seguro.');
   }
 
-  // Chave de acesso (44 dígitos no atributo Id de infNFe)
+  // Chave de acesso (44 dígitos no atributo Id de infNFe ou tag chNFe)
   const idMatch = xmlConteudo.match(/<infNFe[^>]*Id=["']NFe(\d{44})["']/i);
-  const chaveAcesso = idMatch ? idMatch[1] : '';
+  const chNfeTag = extrairTag(xmlConteudo, 'chNFe');
+  const chaveAcesso = idMatch ? idMatch[1] : /^\d{44}$/.test(chNfeTag) ? chNfeTag : '';
 
   if (!chaveAcesso || chaveAcesso.length !== 44) {
     throw new Error('Não foi possível identificar a Chave de Acesso de 44 dígitos no XML da NF-e.');
@@ -42,20 +67,23 @@ export function extrairDadosNfeXml(xmlConteudo: string): NfeCompraDTO {
   const ideXml = extrairTag(xmlConteudo, 'ide');
   const numeroNfe = extrairTag(ideXml, 'nNF') || 'S/N';
   const dataEmissaoRaw = extrairTag(ideXml, 'dhEmi') || extrairTag(ideXml, 'dEmi');
-  const dataEmissao = dataEmissaoRaw ? dataEmissaoRaw.substring(0, 10) : new Date().toISOString().substring(0, 10);
+  const dataEmissao =
+    dataEmissaoRaw && /^\d{4}-\d{2}-\d{2}/.test(dataEmissaoRaw)
+      ? dataEmissaoRaw.substring(0, 10)
+      : new Date().toISOString().substring(0, 10);
 
-  // Emitente (Fornecedor)
+  // Emitente (Fornecedor - aceita CNPJ ou CPF)
   const emitXml = extrairTag(xmlConteudo, 'emit');
-  const cnpjEmitente = extrairTag(emitXml, 'CNPJ');
+  const cnpjEmitente = extrairTag(emitXml, 'CNPJ') || extrairTag(emitXml, 'CPF');
   const razaoSocialEmitente = extrairTag(emitXml, 'xNome') || 'Fornecedor sem razão social';
 
-  // Destinatário (Verificação de CNPJ da Empresa CA-05)
+  // Destinatário (aceita CNPJ ou CPF para lojas cadastradas com CPF)
   const destXml = extrairTag(xmlConteudo, 'dest');
-  const cnpjDestinatario = extrairTag(destXml, 'CNPJ');
+  const cnpjDestinatario = extrairTag(destXml, 'CNPJ') || extrairTag(destXml, 'CPF');
 
   // Total da Nota
   const totalXml = extrairTag(xmlConteudo, 'ICMSTot');
-  const valorTotalNfe = parseFloat(extrairTag(totalXml, 'vNF')) || 0;
+  const valorTotalNfe = parseXmlDecimal(extrairTag(totalXml, 'vNF'), 2);
 
   // Itens da Nota (<det>)
   const blocosDet = extrairTodasTags(xmlConteudo, 'det');
@@ -65,24 +93,27 @@ export function extrairDadosNfeXml(xmlConteudo: string): NfeCompraDTO {
     const prodXml = extrairTag(det, 'prod');
     const codigoProduto = extrairTag(prodXml, 'cProd');
     const cEan = extrairTag(prodXml, 'cEAN');
-    const codigoBarrasEan = cEan && cEan !== 'SEM GTIN' ? cEan : undefined;
+    const codigoBarrasEan =
+      cEan && cEan.toUpperCase() !== 'SEM GTIN' && /^\d{8,14}$/.test(cEan) ? cEan : undefined;
     const descricao = extrairTag(prodXml, 'xProd');
     const ncm = extrairTag(prodXml, 'NCM');
     const unidade = extrairTag(prodXml, 'uCom') || 'un';
-    const quantidade = parseFloat(extrairTag(prodXml, 'qCom')) || 0;
-    const valorUnitarioCusto = parseFloat(extrairTag(prodXml, 'vUnCom')) || 0;
-    const valorTotal = parseFloat(extrairTag(prodXml, 'vProd')) || 0;
+    const quantidade = parseXmlDecimal(extrairTag(prodXml, 'qCom'), 3);
+    const valorUnitarioCusto = parseXmlDecimal(extrairTag(prodXml, 'vUnCom'), 2);
+    const valorTotal = parseXmlDecimal(extrairTag(prodXml, 'vProd'), 2);
 
-    itens.push({
-      codigoProduto,
-      codigoBarrasEan,
-      descricao,
-      ncm,
-      unidade,
-      quantidade,
-      valorUnitarioCusto: Math.round(valorUnitarioCusto * 100) / 100,
-      valorTotal: Math.round(valorTotal * 100) / 100,
-    });
+    if (descricao && quantidade > 0) {
+      itens.push({
+        codigoProduto,
+        codigoBarrasEan,
+        descricao,
+        ncm,
+        unidade,
+        quantidade,
+        valorUnitarioCusto,
+        valorTotal,
+      });
+    }
   }
 
   // Duplicatas e Vencimentos (<cobr> -> <dup>)
@@ -93,13 +124,13 @@ export function extrairDadosNfeXml(xmlConteudo: string): NfeCompraDTO {
   for (const dup of blocosDup) {
     const numero = extrairTag(dup, 'nDup');
     const dataVencimento = extrairTag(dup, 'dVenc');
-    const valor = parseFloat(extrairTag(dup, 'vDup')) || 0;
+    const valor = parseXmlDecimal(extrairTag(dup, 'vDup'), 2);
 
     if (dataVencimento && valor > 0) {
       duplicatas.push({
         numero,
-        dataVencimento,
-        valor: Math.round(valor * 100) / 100,
+        dataVencimento: dataVencimento.substring(0, 10),
+        valor,
       });
     }
   }
@@ -111,7 +142,7 @@ export function extrairDadosNfeXml(xmlConteudo: string): NfeCompraDTO {
     cnpjEmitente,
     razaoSocialEmitente,
     cnpjDestinatario,
-    valorTotalNfe: Math.round(valorTotalNfe * 100) / 100,
+    valorTotalNfe,
     itens,
     duplicatas,
   };

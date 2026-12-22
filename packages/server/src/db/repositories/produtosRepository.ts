@@ -226,6 +226,7 @@ export class ProdutosRepository {
         | 'unidade'
         | 'custoUnitario'
         | 'precoVenda'
+        | 'estoqueAtual'
         | 'estoqueMinimo'
         | 'ativo'
       >
@@ -239,6 +240,9 @@ export class ProdutosRepository {
       if (roundCurrency(dados.precoVenda) <= 0) {
         throw new Error('O preço de venda deve ser maior que zero.');
       }
+    }
+    if (dados.estoqueAtual !== undefined && dados.estoqueAtual < 0) {
+      throw new Error('O estoque atual não pode ser negativo.');
     }
     if (dados.estoqueMinimo !== undefined && dados.estoqueMinimo < 0) {
       throw new Error('O estoque mínimo não pode ser negativo.');
@@ -266,6 +270,7 @@ export class ProdutosRepository {
           unidade = COALESCE(${dados.unidade ?? null}, unidade),
           custo_unitario = COALESCE(${custo}, custo_unitario),
           preco_venda = COALESCE(${preco}, preco_venda),
+          estoque_atual = COALESCE(${dados.estoqueAtual ?? null}, estoque_atual),
           estoque_minimo = COALESCE(${dados.estoqueMinimo ?? null}, estoque_minimo),
           ativo = COALESCE(${dados.ativo ?? null}, ativo),
           version = version + 1,

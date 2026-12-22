@@ -65,7 +65,13 @@ import { requireSubscriptionFeature } from './security/subscriptionGuard.js';
 import {
   inspecionarArquivo,
   processarVendasComMapeamento,
+  processarProdutosComMapeamento,
+  processarDespesasComMapeamento,
+  normalizarTextoComparacao,
   MapeamentoColunasVenda,
+  MapeamentoColunasProduto,
+  MapeamentoColunasDespesa,
+  TipoImportacaoPlanilha,
 } from './modules/import/parser.js';
 import { extrairDadosNfeXml } from './modules/nfe/parser.js';
 import { isDatabaseConfigured, testSupabaseConnection } from './db/supabase.js';
@@ -1404,6 +1410,39 @@ server.post(
   }
 );
 
+async function lerMultipartComCampos(request: FastifyRequest): Promise<{
+  buffer: Buffer;
+  filename: string;
+  fields: Record<string, string>;
+} | null> {
+  const fields: Record<string, string> = {};
+  let buffer: Buffer | null = null;
+  let filename = '';
+
+  for await (const part of request.parts()) {
+    if (part.type === 'file') {
+      buffer = await part.toBuffer();
+      filename = part.filename || 'arquivo';
+    } else {
+      fields[part.fieldname] = String(part.value ?? '');
+    }
+  }
+
+  if (!buffer) return null;
+  return { buffer, filename, fields };
+}
+
+server.get(
+  '/api/nfe/historico',
+  { preHandler: [authenticate, requireSubscriptionFeature('NFE_XML')] },
+  async (request, reply) => {
+    if (request.user.role !== 'DONO') {
+      return reply.status(403).send({ error: 'Acesso restrito ao Dono.' });
+    }
+    return NfeRepository.listar(request.user.empresaId);
+  }
+);
+
 server.post(
   '/api/nfe/importar',
   { preHandler: [authenticate, requireSubscriptionFeature('NFE_XML')] },
@@ -1411,22 +1450,40 @@ server.post(
     if (request.user.role !== 'DONO') {
       return reply.status(403).send({ error: 'Apenas o Dono pode importar XML de NF-e.' });
     }
-    const file = await request.file();
-    if (!file) return reply.status(400).send({ error: 'Arquivo XML da NF-e não enviado.' });
+    const upload = await lerMultipartComCampos(request);
+    if (!upload) return reply.status(400).send({ error: 'Arquivo XML da NF-e não enviado.' });
 
     try {
-      const buffer = await file.toBuffer();
-      const dadosNfe = extrairDadosNfeXml(buffer.toString('utf-8'));
-      const { itensAtualizados, contasAPagarGeradas } = await NfeRepository.importarAtomicamente(
+      const dadosNfe = extrairDadosNfeXml(upload.buffer.toString('utf-8'));
+      const cadastrarNovosProdutos = upload.fields.cadastrarNovosProdutos !== 'false';
+      const lancarContasAPagar = upload.fields.lancarContasAPagar !== 'false';
+      const margemRaw = Number(upload.fields.margemLucroPadrao);
+      const margemLucroPadrao = Number.isFinite(margemRaw) && margemRaw >= 0 ? margemRaw : 50;
+
+      const resultado = await NfeRepository.importarAtomicamente(
         request.user.empresaId,
         request.user.userId,
-        dadosNfe
+        dadosNfe,
+        { cadastrarNovosProdutos, margemLucroPadrao, lancarContasAPagar }
       );
+
+      await AuditoriaRepository.registrar({
+        empresaId: request.user.empresaId,
+        usuarioId: request.user.userId,
+        acao: 'IMPORTAR_NFE_XML',
+        tabelaAfetada: 'nfe_importadas',
+        detalhes: `NF-e ${dadosNfe.numeroNfe} (${resultado.itensAtualizados} atualizados, ${resultado.itensCadastrados} novos, ${resultado.contasAPagarGeradas} parcelas)`,
+      });
+
       return {
         sucesso: true,
         nfe: dadosNfe,
-        itensAtualizadosNoCatalogo: itensAtualizados,
-        contasAPagarGeradas,
+        itensAtualizadosNoCatalogo: resultado.itensAtualizados,
+        itensCadastradosNoCatalogo: resultado.itensCadastrados,
+        itensIgnorados: resultado.itensIgnorados,
+        contasAPagarGeradas: resultado.contasAPagarGeradas,
+        compraRegistrada: resultado.compraRegistrada,
+        itensProcessados: resultado.itensProcessados,
       };
     } catch (err: any) {
       return reply.status(400).send({ error: err.message || 'Erro ao processar XML de NF-e.' });
@@ -1439,11 +1496,116 @@ server.post(
   { preHandler: [authenticate, requireSubscriptionFeature('IMPORTACAO_LOTE')] },
   async (request, reply) => {
     if (request.user.role !== 'DONO') return reply.status(403).send({ error: 'Acesso negado.' });
-    const file = await request.file();
-    if (!file) return reply.status(400).send({ error: 'Arquivo não enviado.' });
+    const upload = await lerMultipartComCampos(request);
+    if (!upload) return reply.status(400).send({ error: 'Arquivo não enviado.' });
     try {
-      const buffer = await file.toBuffer();
-      return inspecionarArquivo(buffer, file.filename);
+      const tipoRaw = (upload.fields.tipo || 'VENDAS').toUpperCase();
+      const tipo: TipoImportacaoPlanilha =
+        tipoRaw === 'PRODUTOS' || tipoRaw === 'DESPESAS' ? tipoRaw : 'VENDAS';
+      return inspecionarArquivo(upload.buffer, upload.filename, tipo);
+    } catch (err: any) {
+      return reply.status(400).send({ error: err.message });
+    }
+  }
+);
+
+server.post(
+  '/api/importacao/produtos',
+  { preHandler: [authenticate, requireSubscriptionFeature('IMPORTACAO_LOTE')] },
+  async (request, reply) => {
+    if (request.user.role !== 'DONO') return reply.status(403).send({ error: 'Acesso negado.' });
+    const upload = await lerMultipartComCampos(request);
+    if (!upload) return reply.status(400).send({ error: 'Arquivo não enviado.' });
+
+    try {
+      const mapeamento: MapeamentoColunasProduto = upload.fields.mapeamento
+        ? JSON.parse(upload.fields.mapeamento)
+        : {};
+      const atualizarExistentes = upload.fields.atualizarExistentes !== 'false';
+
+      const resultado = processarProdutosComMapeamento(upload.buffer, upload.filename, mapeamento);
+      const catalogoAtual = await ProdutosRepository.listar(request.user.empresaId);
+
+      const porCodigo = new Map<string, (typeof catalogoAtual)[number]>();
+      const porNome = new Map<string, (typeof catalogoAtual)[number]>();
+      for (const p of catalogoAtual) {
+        if (p.codigoBarras) porCodigo.set(p.codigoBarras.trim(), p);
+        porNome.set(normalizarTextoComparacao(p.nome), p);
+      }
+
+      let cadastrados = 0;
+      let atualizados = 0;
+      const rejeitadas = [...resultado.linhasRejeitadas];
+
+      for (const item of resultado.linhasValidas) {
+        try {
+          const existente =
+            (item.codigoBarras ? porCodigo.get(item.codigoBarras.trim()) : undefined) ||
+            porNome.get(normalizarTextoComparacao(item.nome));
+
+          if (existente && atualizarExistentes) {
+            const atualizado = await ProdutosRepository.atualizar(
+              request.user.empresaId,
+              existente.id,
+              {
+                nome: item.nome,
+                categoria: item.categoria,
+                codigoBarras: item.codigoBarras || existente.codigoBarras,
+                unidade: item.unidade,
+                custoUnitario: item.custoUnitario,
+                precoVenda: item.precoVenda,
+                estoqueAtual: item.estoqueAtual,
+                estoqueMinimo: item.estoqueMinimo,
+              }
+            );
+            if (atualizado) {
+              porNome.set(normalizarTextoComparacao(atualizado.nome), atualizado);
+              if (atualizado.codigoBarras) porCodigo.set(atualizado.codigoBarras, atualizado);
+            }
+            atualizados++;
+          } else {
+            const criado = await ProdutosRepository.criar(request.user.empresaId, {
+              nome: item.nome,
+              categoria: item.categoria,
+              codigoBarras: item.codigoBarras,
+              unidade: item.unidade,
+              custoUnitario: item.custoUnitario,
+              precoVenda: item.precoVenda,
+              estoqueAtual: item.estoqueAtual,
+              estoqueMinimo: item.estoqueMinimo,
+              ativo: true,
+              possuiVariacoes: false,
+            });
+            porNome.set(normalizarTextoComparacao(criado.nome), criado);
+            if (criado.codigoBarras) porCodigo.set(criado.codigoBarras, criado);
+            cadastrados++;
+          }
+        } catch (err: any) {
+          rejeitadas.push({
+            linhaOriginal: item.linhaOriginal,
+            conteudoLinha: { nome: item.nome },
+            motivo: err?.message || 'Erro ao gravar produto no banco de dados.',
+          });
+        }
+      }
+
+      await AuditoriaRepository.registrar({
+        empresaId: request.user.empresaId,
+        usuarioId: request.user.userId,
+        acao: 'IMPORTAR_PLANILHA_PRODUTOS',
+        tabelaAfetada: 'produtos',
+        detalhes: `Planilha ${upload.filename}: ${cadastrados} novos, ${atualizados} atualizados, ${rejeitadas.length} rejeitados`,
+      });
+
+      return {
+        sucesso: true,
+        importadas: cadastrados + atualizados,
+        cadastrados,
+        atualizados,
+        rejeitadas: rejeitadas.length,
+        valorTotal: resultado.valorTotalEstoqueValido,
+        linhasRejeitadas: rejeitadas,
+      };
     } catch (err: any) {
       return reply.status(400).send({ error: err.message });
     }
@@ -1455,31 +1617,150 @@ server.post(
   { preHandler: [authenticate, requireSubscriptionFeature('IMPORTACAO_LOTE')] },
   async (request, reply) => {
     if (request.user.role !== 'DONO') return reply.status(403).send({ error: 'Acesso negado.' });
-    const file = await request.file();
-    if (!file) return reply.status(400).send({ error: 'Arquivo não enviado.' });
+    const upload = await lerMultipartComCampos(request);
+    if (!upload) return reply.status(400).send({ error: 'Arquivo não enviado.' });
     try {
-      const buffer = await file.toBuffer();
-      const mapaRaw = (file.fields as any)?.mapeamento?.value;
-      const mapeamento: MapeamentoColunasVenda = mapaRaw ? JSON.parse(String(mapaRaw)) : {};
-      const resultado = processarVendasComMapeamento(buffer, file.filename, mapeamento);
-      let importadas = 0;
-      for (const v of resultado.linhasValidas) {
-        await VendasRepository.criar(request.user.empresaId, request.user.userId, {
-          origem: 'IMPORTACAO',
-          status: 'CONFIRMADA',
-          valorBruto: roundCurrency(v.valorTotal + v.desconto),
-          valorDesconto: roundCurrency(v.desconto),
-          valorLiquido: roundCurrency(v.valorTotal),
-          formaPagamento: v.formaPagamento as any,
-          itens: [],
-        });
-        importadas++;
+      const mapeamento: MapeamentoColunasVenda = upload.fields.mapeamento
+        ? JSON.parse(upload.fields.mapeamento)
+        : {};
+      const baixarEstoque = upload.fields.baixarEstoque !== 'false';
+
+      const resultado = processarVendasComMapeamento(upload.buffer, upload.filename, mapeamento);
+      const catalogoAtual = await ProdutosRepository.listar(request.user.empresaId);
+
+      const porCodigo = new Map<string, (typeof catalogoAtual)[number]>();
+      const porNome = new Map<string, (typeof catalogoAtual)[number]>();
+      for (const p of catalogoAtual) {
+        if (p.codigoBarras) porCodigo.set(p.codigoBarras.trim(), p);
+        porNome.set(normalizarTextoComparacao(p.nome), p);
       }
+
+      let importadas = 0;
+      let vinculadasCatalogo = 0;
+      const rejeitadas = [...resultado.linhasRejeitadas];
+
+      for (const v of resultado.linhasValidas) {
+        try {
+          const prodEncontrado =
+            (v.codigoBarras ? porCodigo.get(v.codigoBarras.trim()) : undefined) ||
+            porNome.get(normalizarTextoComparacao(v.identificadorItem));
+
+          const itens = prodEncontrado
+            ? [
+                {
+                  id: `imp-${Date.now()}-${v.linhaOriginal}`,
+                  vendaId: '',
+                  produtoId: prodEncontrado.id,
+                  produtoNome: prodEncontrado.nome,
+                  tamanho: v.tamanho,
+                  cor: v.cor,
+                  quantidade: v.quantidade,
+                  precoUnitario: v.valorUnitario,
+                  custoUnitarioMomento: prodEncontrado.custoUnitario,
+                  valorDesconto: v.desconto,
+                  valorTotal: v.valorTotal,
+                },
+              ]
+            : [];
+
+          if (prodEncontrado) vinculadasCatalogo++;
+
+          await VendasRepository.criar(request.user.empresaId, request.user.userId, {
+            origem: 'IMPORTACAO',
+            status: 'CONFIRMADA',
+            dataHoraVenda: v.dataHora,
+            baixarEstoque,
+            valorBruto: roundCurrency(new Decimal(v.valorTotal).plus(v.desconto)),
+            valorDesconto: roundCurrency(v.desconto),
+            valorLiquido: roundCurrency(v.valorTotal),
+            formaPagamento: v.formaPagamento,
+            itens,
+          });
+          importadas++;
+        } catch (err: any) {
+          rejeitadas.push({
+            linhaOriginal: v.linhaOriginal,
+            conteudoLinha: { produto: v.identificadorItem, data: v.dataHora },
+            motivo: err?.message || 'Erro ao gravar venda no banco de dados.',
+          });
+        }
+      }
+
+      await AuditoriaRepository.registrar({
+        empresaId: request.user.empresaId,
+        usuarioId: request.user.userId,
+        acao: 'IMPORTAR_PLANILHA_VENDAS',
+        tabelaAfetada: 'vendas',
+        detalhes: `Planilha ${upload.filename}: ${importadas} vendas importadas (${vinculadasCatalogo} com produto vinculado), ${rejeitadas.length} rejeitadas`,
+      });
+
       return {
         sucesso: true,
         importadas,
-        rejeitadas: resultado.linhasRejeitadas.length,
-        linhasRejeitadas: resultado.linhasRejeitadas,
+        vinculadasCatalogo,
+        rejeitadas: rejeitadas.length,
+        valorTotal: resultado.totalFaturamentoValido,
+        linhasRejeitadas: rejeitadas,
+      };
+    } catch (err: any) {
+      return reply.status(400).send({ error: err.message });
+    }
+  }
+);
+
+server.post(
+  '/api/importacao/despesas',
+  { preHandler: [authenticate, requireSubscriptionFeature('IMPORTACAO_LOTE')] },
+  async (request, reply) => {
+    if (request.user.role !== 'DONO') return reply.status(403).send({ error: 'Acesso negado.' });
+    const upload = await lerMultipartComCampos(request);
+    if (!upload) return reply.status(400).send({ error: 'Arquivo não enviado.' });
+
+    try {
+      const mapeamento: MapeamentoColunasDespesa = upload.fields.mapeamento
+        ? JSON.parse(upload.fields.mapeamento)
+        : {};
+      const resultado = processarDespesasComMapeamento(upload.buffer, upload.filename, mapeamento);
+
+      let importadas = 0;
+      const rejeitadas = [...resultado.linhasRejeitadas];
+
+      for (const d of resultado.linhasValidas) {
+        try {
+          await DespesasRepository.criar(request.user.empresaId, {
+            descricao: d.descricao,
+            tipo: d.tipo,
+            categoria: d.categoria,
+            valor: d.valor,
+            dataCompetencia: d.dataCompetencia,
+            dataVencimento: d.dataVencimento,
+            status: d.status,
+            dataPagamento: d.dataPagamento,
+          });
+          importadas++;
+        } catch (err: any) {
+          rejeitadas.push({
+            linhaOriginal: d.linhaOriginal,
+            conteudoLinha: { descricao: d.descricao },
+            motivo: err?.message || 'Erro ao gravar despesa no banco de dados.',
+          });
+        }
+      }
+
+      await AuditoriaRepository.registrar({
+        empresaId: request.user.empresaId,
+        usuarioId: request.user.userId,
+        acao: 'IMPORTAR_PLANILHA_DESPESAS',
+        tabelaAfetada: 'despesas',
+        detalhes: `Planilha ${upload.filename}: ${importadas} despesas importadas, ${rejeitadas.length} rejeitadas`,
+      });
+
+      return {
+        sucesso: true,
+        importadas,
+        rejeitadas: rejeitadas.length,
+        valorTotal: resultado.totalDespesasValido,
+        linhasRejeitadas: rejeitadas,
       };
     } catch (err: any) {
       return reply.status(400).send({ error: err.message });

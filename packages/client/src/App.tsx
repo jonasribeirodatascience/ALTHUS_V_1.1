@@ -23,7 +23,8 @@ import {
   formatBRL,
   roundCurrency,
 } from '@althus/shared';
-import { Clock, Loader2 } from 'lucide-react';
+import { Clock, Loader2, Scale, X } from 'lucide-react';
+import { NumericInput } from './components/NumericInput';
 
 import { Header } from './components/Header';
 import { Navigation, TabId } from './components/Navigation';
@@ -167,7 +168,7 @@ export default function App() {
   const [operadores, setOperadores] = useState<OperadorItem[]>([]);
   const [vendas, setVendas] = useState<VendaDTO[]>([]);
   const [titulosReceber, setTitulosReceber] = useState<TituloReceberDTO[]>([]);
-  const [, setFechamentosCaixa] = useState<FechamentoCaixaDTO[]>([]);
+  const [fechamentosCaixa, setFechamentosCaixa] = useState<FechamentoCaixaDTO[]>([]);
 
   const carregarDadosOperacionais = useCallback(async (userRole: UserRole) => {
     if (userRole === 'FOUNDER') return;
@@ -286,6 +287,13 @@ export default function App() {
   const [clientePdvTelefone, setClientePdvTelefone] = useState('');
   const [comprovanteVenda, setComprovanteVenda] = useState<VendaDTO | null>(null);
   const [alertaPdv, setAlertaPdv] = useState<string | null>(null);
+  const [modalPesoGranel, setModalPesoGranel] = useState<{
+    produto: ProdutoDTO;
+    variacao?: any;
+    preco: number;
+  } | null>(null);
+  const [pesoGranelKg, setPesoGranelKg] = useState<number>(0.35);
+  const [erroPesoGranel, setErroPesoGranel] = useState<string | null>(null);
 
   const subtotalPdv = useMemo(() => {
     const total = carrinho.reduce(
@@ -297,31 +305,14 @@ export default function App() {
 
   const totalFinalPdv = roundCurrency(Decimal.max(0, new Decimal(subtotalPdv).minus(descontoTotalPdv)));
 
-  const adicionarAoPdv = (prod: ProdutoDTO, variacao?: any) => {
-    let preco = prod.precoVenda;
-    if (variacao && variacao.precoEfetivo) preco = variacao.precoEfetivo;
-
-    let qtd = 1;
-    if (prod.unidade === 'kg') {
-      const pesoDigitado = prompt(
-        `Venda por Peso (Granel):\nInforme o peso medido em kg para "${prod.nome}" (ex: 0.350):`,
-        '0.350'
-      );
-      if (!pesoDigitado) return;
-      qtd = parseFloat(pesoDigitado.replace(',', '.')) || 0;
-      if (qtd <= 0) {
-        alert('Peso inválido!');
-        return;
-      }
-    }
-
+  const inserirItemNoCarrinho = (prod: ProdutoDTO, qtd: number, preco: number, variacao?: any) => {
     setCarrinho((prev) => {
       const index = prev.findIndex(
         (i) => i.produto.id === prod.id && (!variacao || i.variacao?.id === variacao.id)
       );
       if (index >= 0 && prod.unidade === 'un') {
         const novo = [...prev];
-        novo[index] = { ...novo[index], quantidade: novo[index].quantidade + 1 };
+        novo[index] = { ...novo[index], quantidade: novo[index].quantidade + qtd };
         return novo;
       }
       return [
@@ -329,6 +320,36 @@ export default function App() {
         { produto: prod, variacao, quantidade: qtd, precoUnitario: preco, desconto: 0 },
       ];
     });
+  };
+
+  const adicionarAoPdv = (prod: ProdutoDTO, variacao?: any) => {
+    let preco = prod.precoVenda;
+    if (variacao && variacao.precoEfetivo) preco = variacao.precoEfetivo;
+
+    if (prod.unidade === 'kg') {
+      setPesoGranelKg(0.35);
+      setErroPesoGranel(null);
+      setModalPesoGranel({ produto: prod, variacao, preco });
+      return;
+    }
+
+    inserirItemNoCarrinho(prod, 1, preco, variacao);
+  };
+
+  const confirmarPesoGranel = () => {
+    if (!modalPesoGranel) return;
+    if (!pesoGranelKg || pesoGranelKg <= 0) {
+      setErroPesoGranel('Informe um peso válido maior que zero (ex: 0,350 kg).');
+      return;
+    }
+    inserirItemNoCarrinho(
+      modalPesoGranel.produto,
+      pesoGranelKg,
+      modalPesoGranel.preco,
+      modalPesoGranel.variacao
+    );
+    setModalPesoGranel(null);
+    setErroPesoGranel(null);
   };
 
   const confirmarVendaPdv = async () => {
@@ -786,25 +807,21 @@ export default function App() {
                     role={role}
                     usuarioNome={usuario?.nome}
                     vendas={vendas}
+                    fechamentos={fechamentosCaixa}
                     onConfirmFechamento={async (fechamento) => {
-                      try {
-                        const resp = await apiRequest<{ fechamento: FechamentoCaixaDTO }>(
-                          '/api/caixa/fechamento',
-                          {
-                            method: 'POST',
-                            body: {
-                              fundoTrocoInformado: fechamento.fundoTrocoInformado,
-                              dinheiroContado: fechamento.dinheiroContado,
-                              observacoes: fechamento.observacoes,
-                            },
-                          }
-                        );
-                        setFechamentosCaixa((prev) => [resp.fechamento, ...prev]);
-                      } catch (err: any) {
-                        setAvisoGlobal(
-                          err instanceof ApiError ? err.message : 'Erro ao registrar fechamento.'
-                        );
-                      }
+                      const resp = await apiRequest<{ fechamento: FechamentoCaixaDTO }>(
+                        '/api/caixa/fechamento',
+                        {
+                          method: 'POST',
+                          body: {
+                            fundoTrocoInformado: fechamento.fundoTrocoInformado,
+                            dinheiroContado: fechamento.dinheiroContado,
+                            observacoes: fechamento.observacoes,
+                          },
+                        }
+                      );
+                      setFechamentosCaixa((prev) => [resp.fechamento, ...prev]);
+                      return resp.fechamento;
                     }}
                   />
                 )}
@@ -938,8 +955,22 @@ export default function App() {
                     />
                   )}
 
-                {role !== 'OPERADOR' && activeTab === 'nfe' && <NfeView />}
-                {role !== 'OPERADOR' && activeTab === 'importacao' && <ImportacaoView />}
+                {role !== 'OPERADOR' && activeTab === 'nfe' && (
+                  <NfeView
+                    onImportacaoConcluida={async () => {
+                      await carregarDadosOperacionais(role);
+                    }}
+                    onNavigate={setActiveTab}
+                  />
+                )}
+                {role !== 'OPERADOR' && activeTab === 'importacao' && (
+                  <ImportacaoView
+                    onImportacaoConcluida={async () => {
+                      await carregarDadosOperacionais(role);
+                    }}
+                    onNavigate={setActiveTab}
+                  />
+                )}
                 {activeTab === 'dadosEmissao' && <DadosEmissaoView vendas={vendas} />}
 
                 {activeTab === 'clientes' && (
@@ -1017,6 +1048,119 @@ export default function App() {
       </div>
 
       <LegalModal tipo={legalModal} onClose={() => setLegalModal(null)} />
+
+      {modalPesoGranel && (
+        <div
+          className="fixed inset-0 z-50 bg-[#0F172A]/50 backdrop-blur-[2px] flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="modal-peso-granel-titulo"
+        >
+          <div className="bg-white rounded-2xl shadow-2xl border border-[#E2E8F0] w-full max-w-md overflow-hidden">
+            <div className="px-5 py-4 border-b border-[#EDF2F7] flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-[#EFF6FF] text-[#0056B3] flex items-center justify-center">
+                  <Scale className="w-4 h-4" strokeWidth={1.9} />
+                </div>
+                <div>
+                  <h3 id="modal-peso-granel-titulo" className="text-sm font-bold text-[#1E293B]">
+                    Venda por Peso (Granel)
+                  </h3>
+                  <p className="text-[11px] text-[#64748B] truncate max-w-[260px]">
+                    {modalPesoGranel.produto.nome}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalPesoGranel(null)}
+                aria-label="Fechar"
+                className="w-8 h-8 rounded-lg hover:bg-[#F1F5F9] text-[#64748B] flex items-center justify-center transition"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <div className="flex items-center justify-between text-xs p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
+                <span className="text-[#64748B]">Preço por kg</span>
+                <strong className="text-[#1E293B] font-extrabold tabular-nums">
+                  {formatBRL(modalPesoGranel.preco)} / kg
+                </strong>
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-[#1E293B] block mb-1.5">
+                  Peso medido na balança (kg)
+                </label>
+                <div className="relative">
+                  <NumericInput
+                    min={0}
+                    decimals={3}
+                    placeholder="0,350"
+                    value={pesoGranelKg}
+                    onChange={(val) => {
+                      setPesoGranelKg(val);
+                      setErroPesoGranel(null);
+                    }}
+                    className="w-full pl-3.5 pr-12 py-2.5 min-h-[44px] border border-[#E2E8F0] rounded-lg text-base font-bold text-[#1E293B] focus:outline-none focus:border-[#0056B3]"
+                  />
+                  <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-[#64748B]">
+                    kg
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5 mt-2">
+                  {[0.25, 0.5, 0.75, 1].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => {
+                        setPesoGranelKg(preset);
+                        setErroPesoGranel(null);
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-[#F1F5F9] hover:bg-[#EFF6FF] hover:text-[#0056B3] text-[#475569] text-[11px] font-semibold transition"
+                    >
+                      {String(preset).replace('.', ',')} kg
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {erroPesoGranel && (
+                <p className="text-xs text-[#DC2626] font-medium bg-[#FEF2F2] border border-[#FECACA] rounded-lg px-3 py-2">
+                  {erroPesoGranel}
+                </p>
+              )}
+
+              <div className="flex items-center justify-between p-3.5 rounded-xl bg-[#EFF6FF] border border-[#0056B3]/20">
+                <span className="text-xs font-semibold text-[#0056B3]">Subtotal do item</span>
+                <strong className="text-base font-extrabold text-[#0056B3] tabular-nums">
+                  {formatBRL(
+                    roundCurrency(new Decimal(pesoGranelKg || 0).mul(modalPesoGranel.preco))
+                  )}
+                </strong>
+              </div>
+            </div>
+
+            <div className="px-5 py-3.5 bg-[#F8FAFC] border-t border-[#EDF2F7] flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setModalPesoGranel(null)}
+                className="px-4 py-2 min-h-[40px] rounded-xl border border-[#E2E8F0] bg-white hover:bg-[#F1F5F9] text-xs font-semibold text-[#475569] transition"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={confirmarPesoGranel}
+                className="px-4 py-2 min-h-[40px] rounded-xl bg-[#0056B3] hover:bg-[#004494] text-white text-xs font-bold transition shadow-sm"
+              >
+                Adicionar ao Carrinho
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <SafeguardModal
         isOpen={safeguardState.isOpen}

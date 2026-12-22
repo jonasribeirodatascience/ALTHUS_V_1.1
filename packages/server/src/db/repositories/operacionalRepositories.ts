@@ -15,6 +15,7 @@
 import {
   ClienteDTO,
   CompraDTO,
+  Decimal,
   DevolucaoDTO,
   FechamentoCaixaDTO,
   NfeCompraDTO,
@@ -656,11 +657,63 @@ export class TitulosReceberRepository {
 }
 
 export class NfeRepository {
+  static async listar(empresaId: string): Promise<
+    Array<{
+      id: string;
+      chaveAcesso: string;
+      numeroNfe: string;
+      razaoSocialEmitente: string;
+      valorTotalNota: number;
+      createdAt: string;
+    }>
+  > {
+    return withTenantContext(empresaId, async (sql) => {
+      const rows = await sql`
+        SELECT id, chave_acesso, numero_nfe, razao_social_emitente, valor_total_nota, created_at
+        FROM nfe_importadas
+        WHERE empresa_id = ${empresaId}
+        ORDER BY created_at DESC
+        LIMIT 50
+      `;
+      return rows.map((r: any) => ({
+        id: r.id,
+        chaveAcesso: r.chave_acesso,
+        numeroNfe: r.numero_nfe,
+        razaoSocialEmitente: r.razao_social_emitente,
+        valorTotalNota: roundCurrency(Number(r.valor_total_nota)),
+        createdAt: new Date(r.created_at).toISOString(),
+      }));
+    });
+  }
+
   static async importarAtomicamente(
     empresaId: string,
     usuarioId: string,
-    dadosNfe: NfeCompraDTO
-  ): Promise<{ itensAtualizados: number; contasAPagarGeradas: number }> {
+    dadosNfe: NfeCompraDTO,
+    opcoes?: {
+      cadastrarNovosProdutos?: boolean;
+      margemLucroPadrao?: number;
+      lancarContasAPagar?: boolean;
+    }
+  ): Promise<{
+    itensAtualizados: number;
+    itensCadastrados: number;
+    itensIgnorados: number;
+    contasAPagarGeradas: number;
+    compraRegistrada: boolean;
+    itensProcessados: Array<{
+      descricao: string;
+      quantidade: number;
+      unidade: string;
+      custoUnitario: number;
+      precoVendaSugerido?: number;
+      acao: 'ATUALIZADO' | 'CADASTRADO' | 'IGNORADO';
+    }>;
+  }> {
+    const cadastrarNovos = opcoes?.cadastrarNovosProdutos ?? true;
+    const margemPadrao = Math.max(0, Number(opcoes?.margemLucroPadrao ?? 50));
+    const lancarContas = opcoes?.lancarContasAPagar ?? true;
+
     return withTenantContext(empresaId, async (sql) => {
       const existing = await sql`
         SELECT id FROM nfe_importadas
@@ -684,51 +737,183 @@ export class NfeRepository {
         )
       `;
 
+      // Registra também na tabela de compras para alimentar o módulo de Compras
+      let compraRegistrada = false;
+      if (dadosNfe.valorTotalNfe > 0) {
+        validarValorDespesa(dadosNfe.valorTotalNfe);
+        await sql`
+          INSERT INTO compras (
+            empresa_id,
+            usuario_id,
+            fornecedor_nome,
+            numero_nota,
+            chave_nfe,
+            data_compra,
+            valor_total,
+            forma_pagamento,
+            status,
+            observacoes
+          ) VALUES (
+            ${empresaId},
+            ${usuarioId},
+            ${dadosNfe.razaoSocialEmitente},
+            ${dadosNfe.numeroNfe},
+            ${dadosNfe.chaveAcesso},
+            ${dadosNfe.dataEmissao},
+            ${roundCurrency(dadosNfe.valorTotalNfe)},
+            ${dadosNfe.duplicatas.length > 0 ? 'BOLETO' : 'PIX'},
+            'CONFIRMADA',
+            ${`Importação automática via XML NF-e nº ${dadosNfe.numeroNfe} (${dadosNfe.itens.length} itens)`}
+          )
+        `;
+        compraRegistrada = true;
+      }
+
       let itensAtualizados = 0;
+      let itensCadastrados = 0;
+      let itensIgnorados = 0;
+      const itensProcessados: Array<{
+        descricao: string;
+        quantidade: number;
+        unidade: string;
+        custoUnitario: number;
+        precoVendaSugerido?: number;
+        acao: 'ATUALIZADO' | 'CADASTRADO' | 'IGNORADO';
+      }> = [];
+
       for (const itemXml of dadosNfe.itens) {
+        const custo = roundCurrency(itemXml.valorUnitarioCusto);
+        const unidadeSistema = itemXml.unidade.toUpperCase().startsWith('KG') ? 'kg' : 'un';
+
         const matched = await sql`
-          SELECT id FROM produtos
+          SELECT id, preco_venda FROM produtos
           WHERE empresa_id = ${empresaId}
             AND is_deleted = FALSE
             AND (
               (${itemXml.codigoBarrasEan || null}::text IS NOT NULL AND codigo_barras = ${itemXml.codigoBarrasEan || null})
-              OR LOWER(nome) = LOWER(${itemXml.descricao})
+              OR LOWER(TRIM(nome)) = LOWER(TRIM(${itemXml.descricao}))
             )
           LIMIT 1
         `;
+
         if (matched.length > 0) {
           const prodId = matched[0].id;
           await sql`
             UPDATE produtos
             SET
               estoque_atual = estoque_atual + ${itemXml.quantidade},
-              custo_unitario = ${roundCurrency(itemXml.valorUnitarioCusto)},
+              custo_unitario = ${custo},
               updated_at = NOW()
             WHERE id = ${prodId} AND empresa_id = ${empresaId}
           `;
           await sql`
             INSERT INTO movimentos_estoque (empresa_id, usuario_id, produto_id, tipo, quantidade, custo_unitario, motivo)
-            VALUES (${empresaId}, ${usuarioId}, ${prodId}, 'ENTRADA_XML', ${itemXml.quantidade}, ${roundCurrency(itemXml.valorUnitarioCusto)}, ${`NF-e ${dadosNfe.numeroNfe}`})
+            VALUES (${empresaId}, ${usuarioId}, ${prodId}, 'ENTRADA_XML', ${itemXml.quantidade}, ${custo}, ${`NF-e ${dadosNfe.numeroNfe} - ${dadosNfe.razaoSocialEmitente}`})
           `;
           itensAtualizados++;
+          itensProcessados.push({
+            descricao: itemXml.descricao,
+            quantidade: itemXml.quantidade,
+            unidade: unidadeSistema,
+            custoUnitario: custo,
+            precoVendaSugerido: roundCurrency(Number(matched[0].preco_venda)),
+            acao: 'ATUALIZADO',
+          });
+        } else if (cadastrarNovos) {
+          const fator = new Decimal(1).plus(new Decimal(margemPadrao).div(100));
+          const precoSugerido = roundCurrency(
+            Decimal.max(new Decimal(0.01), new Decimal(custo).mul(fator))
+          );
+
+          const [criado] = await sql`
+            INSERT INTO produtos (
+              empresa_id,
+              nome,
+              categoria,
+              codigo_barras,
+              unidade,
+              custo_unitario,
+              preco_venda,
+              estoque_atual,
+              estoque_minimo,
+              ativo,
+              possui_variacoes
+            ) VALUES (
+              ${empresaId},
+              ${itemXml.descricao.slice(0, 120)},
+              'Mercadoria NF-e',
+              ${itemXml.codigoBarrasEan || null},
+              ${unidadeSistema},
+              ${custo},
+              ${precoSugerido},
+              ${itemXml.quantidade},
+              5,
+              TRUE,
+              FALSE
+            )
+            RETURNING id
+          `;
+          await sql`
+            INSERT INTO movimentos_estoque (empresa_id, usuario_id, produto_id, tipo, quantidade, custo_unitario, motivo)
+            VALUES (${empresaId}, ${usuarioId}, ${criado.id}, 'ENTRADA_XML', ${itemXml.quantidade}, ${custo}, ${`Cadastro + Entrada NF-e ${dadosNfe.numeroNfe}`})
+          `;
+          itensCadastrados++;
+          itensProcessados.push({
+            descricao: itemXml.descricao,
+            quantidade: itemXml.quantidade,
+            unidade: unidadeSistema,
+            custoUnitario: custo,
+            precoVendaSugerido: precoSugerido,
+            acao: 'CADASTRADO',
+          });
+        } else {
+          itensIgnorados++;
+          itensProcessados.push({
+            descricao: itemXml.descricao,
+            quantidade: itemXml.quantidade,
+            unidade: unidadeSistema,
+            custoUnitario: custo,
+            acao: 'IGNORADO',
+          });
         }
       }
 
       let contasAPagarGeradas = 0;
-      for (const dup of dadosNfe.duplicatas) {
-        if (dup.valor > 0) {
-          validarValorDespesa(dup.valor);
+      if (lancarContas) {
+        if (dadosNfe.duplicatas.length > 0) {
+          for (const dup of dadosNfe.duplicatas) {
+            if (dup.valor > 0) {
+              validarValorDespesa(dup.valor);
+              await sql`
+                INSERT INTO despesas (
+                  empresa_id, descricao, tipo, categoria, valor, data_competencia, data_vencimento, status
+                ) VALUES (
+                  ${empresaId},
+                  ${`Compra NF-e ${dadosNfe.numeroNfe}${dup.numero ? ` (Parc. ${dup.numero})` : ''} - ${dadosNfe.razaoSocialEmitente}`},
+                  'VARIAVEL',
+                  'MERCADORIA',
+                  ${roundCurrency(dup.valor)},
+                  ${dadosNfe.dataEmissao},
+                  ${dup.dataVencimento},
+                  'PENDENTE'
+                )
+              `;
+              contasAPagarGeradas++;
+            }
+          }
+        } else if (dadosNfe.valorTotalNfe > 0) {
+          validarValorDespesa(dadosNfe.valorTotalNfe);
           await sql`
             INSERT INTO despesas (
               empresa_id, descricao, tipo, categoria, valor, data_competencia, data_vencimento, status
             ) VALUES (
               ${empresaId},
-              ${`Compra Mercadoria NF ${dadosNfe.numeroNfe} - ${dadosNfe.razaoSocialEmitente}`},
-              'FIXA',
+              ${`Compra Mercadoria NF-e ${dadosNfe.numeroNfe} - ${dadosNfe.razaoSocialEmitente}`},
+              'VARIAVEL',
               'MERCADORIA',
-              ${roundCurrency(dup.valor)},
+              ${roundCurrency(dadosNfe.valorTotalNfe)},
               ${dadosNfe.dataEmissao},
-              ${dup.dataVencimento},
+              ${dadosNfe.dataEmissao},
               'PENDENTE'
             )
           `;
@@ -736,7 +921,14 @@ export class NfeRepository {
         }
       }
 
-      return { itensAtualizados, contasAPagarGeradas };
+      return {
+        itensAtualizados,
+        itensCadastrados,
+        itensIgnorados,
+        contasAPagarGeradas,
+        compraRegistrada,
+        itensProcessados,
+      };
     });
   }
 }

@@ -1,5 +1,5 @@
-import React from 'react';
-import { FileText, Download, Copy, Info } from 'lucide-react';
+import React, { useState } from 'react';
+import { FileText, Download, Copy, Check, Info, CheckCircle2 } from 'lucide-react';
 import { VendaDTO, formatBRL } from '@althus/shared';
 
 export interface DadosEmissaoViewProps {
@@ -7,16 +7,23 @@ export interface DadosEmissaoViewProps {
 }
 
 export const DadosEmissaoView: React.FC<DadosEmissaoViewProps> = ({ vendas }) => {
+  const [copiadoId, setCopiadoId] = useState<string | null>(null);
+  const [mensagemStatus, setMensagemStatus] = useState<string | null>(null);
+
   const exportarCsv = () => {
     const csvRows = ['Data;Atendimento;Produto;Quantidade;Unidade;PrecoUnitario;Total;FormaPagamento'];
-    vendas.forEach((v) => {
-      v.itens?.forEach((i) => {
-        csvRows.push(
-          `${v.dataHoraVenda};${v.id};${i.produtoNome};${i.quantidade};un;${formatBRL(i.precoUnitario)};${formatBRL(i.valorTotal)};${v.formaPagamento}`
-        );
+    vendas
+      .filter((v) => v.status === 'CONFIRMADA')
+      .forEach((v) => {
+        v.itens?.forEach((i) => {
+          csvRows.push(
+            `${v.dataHoraVenda};${v.id};${i.produtoNome};${i.quantidade};un;${formatBRL(i.precoUnitario)};${formatBRL(i.valorTotal)};${v.formaPagamento}`
+          );
+        });
       });
+    const blob = new Blob(['\uFEFF' + csvRows.join('\n')], {
+      type: 'text/csv;charset=utf-8;',
     });
-    const blob = new Blob([csvRows.join('\n')], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
@@ -24,14 +31,24 @@ export const DadosEmissaoView: React.FC<DadosEmissaoViewProps> = ({ vendas }) =>
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    setMensagemStatus('Planilha de vendas exportada com sucesso para o seu dispositivo.');
   };
 
-  const copiarDados = (v: VendaDTO) => {
-    const texto = `Atendimento: ${v.id}\nData: ${v.dataHoraVenda}\nItens:\n${v.itens
+  const copiarDados = async (v: VendaDTO) => {
+    const texto = `Atendimento: ${v.id}\nData: ${new Date(v.dataHoraVenda).toLocaleString('pt-BR')}\nItens:\n${v.itens
       ?.map((i) => `- ${i.quantidade}x ${i.produtoNome} - ${formatBRL(i.valorTotal)}`)
       .join('\n')}\nTotal: ${formatBRL(v.valorLiquido)}`;
-    navigator.clipboard.writeText(texto);
-    alert('Resumo da venda copiado! Agora basta colar no seu emissor de nota fiscal.');
+    try {
+      await navigator.clipboard.writeText(texto);
+      setCopiadoId(v.id);
+      setMensagemStatus('Resumo da venda copiado! Basta colar no seu emissor de nota fiscal.');
+      window.setTimeout(() => {
+        setCopiadoId((prev) => (prev === v.id ? null : prev));
+      }, 3000);
+    } catch {
+      setMensagemStatus('Não foi possível acessar a área de transferência do navegador.');
+    }
   };
 
   return (
@@ -63,6 +80,22 @@ export const DadosEmissaoView: React.FC<DadosEmissaoViewProps> = ({ vendas }) =>
           </button>
         </div>
 
+        {mensagemStatus && (
+          <div className="p-3 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] text-[#065F46] text-xs font-semibold flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>{mensagemStatus}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setMensagemStatus(null)}
+              className="text-[11px] underline"
+            >
+              Fechar
+            </button>
+          </div>
+        )}
+
         {/* Aviso comercial claro */}
         <div className="p-3.5 bg-[#EFF6FF] border border-[#0056B3]/20 text-[#0056B3] rounded-xl text-xs font-medium flex items-center gap-2.5">
           <Info className="w-4 h-4 shrink-0" strokeWidth={1.8} />
@@ -89,7 +122,7 @@ export const DadosEmissaoView: React.FC<DadosEmissaoViewProps> = ({ vendas }) =>
                 .map((v) => (
                   <tr key={v.id} className="hover:bg-[#F8FAFC] transition">
                     <td className="py-3.5 px-4 text-[#64748B]">
-                      {new Date(v.dataHoraVenda).toLocaleString()}
+                      {new Date(v.dataHoraVenda).toLocaleString('pt-BR')}
                     </td>
                     <td className="py-3.5 px-4">
                       {v.itens?.map((it, idx) => (
@@ -111,10 +144,23 @@ export const DadosEmissaoView: React.FC<DadosEmissaoViewProps> = ({ vendas }) =>
                       <button
                         type="button"
                         onClick={() => copiarDados(v)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] bg-[#F4F6F9] hover:bg-[#EFF6FF] hover:text-[#0056B3] text-[#1E293B] rounded-lg text-xs font-semibold transition"
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-lg text-xs font-semibold transition ${
+                          copiadoId === v.id
+                            ? 'bg-[#ECFDF5] text-[#059669] border border-[#A7F3D0]'
+                            : 'bg-[#F4F6F9] hover:bg-[#EFF6FF] hover:text-[#0056B3] text-[#1E293B]'
+                        }`}
                       >
-                        <Copy className="w-3.5 h-3.5" strokeWidth={1.8} />
-                        <span>Copiar dados</span>
+                        {copiadoId === v.id ? (
+                          <>
+                            <Check className="w-3.5 h-3.5" strokeWidth={2} />
+                            <span>Copiado!</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5" strokeWidth={1.8} />
+                            <span>Copiar dados</span>
+                          </>
+                        )}
                       </button>
                     </td>
                   </tr>

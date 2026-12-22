@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { roundCurrency } from '@althus/shared';
+import { Decimal, roundCurrency } from '@althus/shared';
 
 export interface NumericInputProps {
   id?: string;
@@ -10,6 +10,7 @@ export interface NumericInputProps {
   min?: number;
   max?: number;
   integer?: boolean;
+  decimals?: number;
   fallbackOnBlur?: number;
   placeholder?: string;
   className?: string;
@@ -21,7 +22,7 @@ function formatNumberForInput(val: number | undefined): string {
   return String(val).replace('.', ',');
 }
 
-function parseBrNumber(raw: string, integer: boolean): number | null {
+function parseBrNumber(raw: string, integer: boolean, decimals = 2): number | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
 
@@ -45,7 +46,8 @@ function parseBrNumber(raw: string, integer: boolean): number | null {
 
   const parsed = Number(normalized);
   if (!Number.isFinite(parsed)) return null;
-  return roundCurrency(parsed);
+  if (decimals === 2) return roundCurrency(parsed);
+  return new Decimal(parsed).toDecimalPlaces(decimals, Decimal.ROUND_HALF_UP).toNumber();
 }
 
 function clampValue(val: number, min?: number, max?: number): number {
@@ -69,6 +71,7 @@ export const NumericInput: React.FC<NumericInputProps> = ({
   min,
   max,
   integer = false,
+  decimals = 2,
   fallbackOnBlur,
   placeholder,
   className,
@@ -109,7 +112,7 @@ export const NumericInput: React.FC<NumericInputProps> = ({
       return;
     }
 
-    const parsed = parseBrNumber(sanitized, integer);
+    const parsed = parseBrNumber(sanitized, integer, decimals);
     if (parsed !== null) {
       const clamped = clampValue(parsed, min, max);
       if (allowEmpty) {
@@ -140,7 +143,7 @@ export const NumericInput: React.FC<NumericInputProps> = ({
       return;
     }
 
-    const parsed = parseBrNumber(trimmed, integer);
+    const parsed = parseBrNumber(trimmed, integer, decimals);
     if (parsed === null) {
       if (allowEmpty) {
         onChangeOptional?.(undefined);

@@ -97,8 +97,10 @@ export class VendasRepository {
     empresaId: string,
     usuarioId: string,
     venda: Omit<VendaDTO, 'id' | 'empresaId' | 'usuarioId' | 'dataHoraVenda'> & {
+      dataHoraVenda?: string;
       clienteNome?: string;
       clienteTelefone?: string;
+      baixarEstoque?: boolean;
     }
   ): Promise<VendaDTO> {
     validarValorReceita(venda.valorBruto);
@@ -107,6 +109,8 @@ export class VendasRepository {
     const valorBruto = roundCurrency(venda.valorBruto);
     const valorDesconto = roundCurrency(venda.valorDesconto || 0);
     const valorLiquido = roundCurrency(venda.valorLiquido);
+    const dataHoraVendaIso = venda.dataHoraVenda || new Date().toISOString();
+    const deveBaixarEstoque = venda.baixarEstoque !== false;
 
     return withTenantContext(
       empresaId,
@@ -134,7 +138,7 @@ export class VendasRepository {
             ${valorDesconto},
             ${valorLiquido},
             ${venda.formaPagamento},
-            NOW()
+            ${dataHoraVendaIso}
           )
           RETURNING *
         `;
@@ -175,47 +179,49 @@ export class VendasRepository {
               )
             `;
 
-            if (item.variacaoId) {
+            if (deveBaixarEstoque) {
+              if (item.variacaoId) {
+                await sql`
+                  UPDATE produto_variacoes
+                  SET
+                    estoque_atual = estoque_atual - ${item.quantidade},
+                    updated_at = NOW()
+                  WHERE id = ${item.variacaoId}
+                    AND empresa_id = ${empresaId}
+                `;
+              } else {
+                await sql`
+                  UPDATE produtos
+                  SET
+                    estoque_atual = estoque_atual - ${item.quantidade},
+                    updated_at = NOW()
+                  WHERE id = ${item.produtoId}
+                    AND empresa_id = ${empresaId}
+                `;
+              }
+
               await sql`
-                UPDATE produto_variacoes
-                SET
-                  estoque_atual = estoque_atual - ${item.quantidade},
-                  updated_at = NOW()
-                WHERE id = ${item.variacaoId}
-                  AND empresa_id = ${empresaId}
-              `;
-            } else {
-              await sql`
-                UPDATE produtos
-                SET
-                  estoque_atual = estoque_atual - ${item.quantidade},
-                  updated_at = NOW()
-                WHERE id = ${item.produtoId}
-                  AND empresa_id = ${empresaId}
+                INSERT INTO movimentos_estoque (
+                  empresa_id,
+                  usuario_id,
+                  produto_id,
+                  variacao_id,
+                  tipo,
+                  quantidade,
+                  custo_unitario,
+                  motivo
+                ) VALUES (
+                  ${empresaId},
+                  ${usuarioId},
+                  ${item.produtoId},
+                  ${item.variacaoId || null},
+                  'VENDA',
+                  ${-Math.abs(Number(item.quantidade))},
+                  ${custoUnit},
+                  ${venda.origem === 'IMPORTACAO' ? `Importação Planilha #${vendaData.id}` : `Venda PDV #${vendaData.id}`}
+                )
               `;
             }
-
-            await sql`
-              INSERT INTO movimentos_estoque (
-                empresa_id,
-                usuario_id,
-                produto_id,
-                variacao_id,
-                tipo,
-                quantidade,
-                custo_unitario,
-                motivo
-              ) VALUES (
-                ${empresaId},
-                ${usuarioId},
-                ${item.produtoId},
-                ${item.variacaoId || null},
-                'VENDA',
-                ${-Math.abs(Number(item.quantidade))},
-                ${custoUnit},
-                ${`Venda PDV #${vendaData.id}`}
-              )
-            `;
           }
         }
 
