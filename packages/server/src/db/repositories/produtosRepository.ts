@@ -211,6 +211,125 @@ export class ProdutosRepository {
   }
 
   /**
+   * Atualiza preço, custo, categoria, nome, código de barras, unidade ou estoque mínimo de um produto.
+   * Preserva o histórico de vendas anteriores (que gravam snapshots próprios).
+   */
+  static async atualizar(
+    empresaId: string,
+    produtoId: string,
+    dados: Partial<
+      Pick<
+        ProdutoDTO,
+        | 'nome'
+        | 'categoria'
+        | 'codigoBarras'
+        | 'unidade'
+        | 'custoUnitario'
+        | 'precoVenda'
+        | 'estoqueMinimo'
+        | 'ativo'
+      >
+    >
+  ): Promise<ProdutoDTO> {
+    if (dados.custoUnitario !== undefined) {
+      validarValorReceita(dados.custoUnitario);
+    }
+    if (dados.precoVenda !== undefined) {
+      validarValorReceita(dados.precoVenda);
+      if (roundCurrency(dados.precoVenda) <= 0) {
+        throw new Error('O preço de venda deve ser maior que zero.');
+      }
+    }
+    if (dados.estoqueMinimo !== undefined && dados.estoqueMinimo < 0) {
+      throw new Error('O estoque mínimo não pode ser negativo.');
+    }
+
+    const custo =
+      dados.custoUnitario !== undefined ? roundCurrency(dados.custoUnitario) : null;
+    const preco =
+      dados.precoVenda !== undefined ? roundCurrency(dados.precoVenda) : null;
+    const nomeLimpo = dados.nome !== undefined ? dados.nome.trim() : null;
+    if (nomeLimpo !== null && nomeLimpo.length < 2) {
+      throw new Error('Informe um nome válido para o produto (mínimo 2 caracteres).');
+    }
+    const categoriaLimpa = dados.categoria !== undefined ? dados.categoria.trim() : null;
+    const atualizarCodigoBarras = dados.codigoBarras !== undefined;
+    const codigoBarrasVal = dados.codigoBarras ? dados.codigoBarras.trim() : null;
+
+    return withTenantContext(empresaId, async (sql) => {
+      const [updated] = await sql`
+        UPDATE produtos
+        SET
+          nome = COALESCE(${nomeLimpo}, nome),
+          categoria = COALESCE(${categoriaLimpa}, categoria),
+          codigo_barras = CASE WHEN ${atualizarCodigoBarras} THEN ${codigoBarrasVal} ELSE codigo_barras END,
+          unidade = COALESCE(${dados.unidade ?? null}, unidade),
+          custo_unitario = COALESCE(${custo}, custo_unitario),
+          preco_venda = COALESCE(${preco}, preco_venda),
+          estoque_minimo = COALESCE(${dados.estoqueMinimo ?? null}, estoque_minimo),
+          ativo = COALESCE(${dados.ativo ?? null}, ativo),
+          version = version + 1,
+          updated_at = NOW()
+        WHERE id = ${produtoId}
+          AND empresa_id = ${empresaId}
+          AND is_deleted = FALSE
+        RETURNING *
+      `;
+
+      if (!updated) {
+        throw new Error('Produto não encontrado.');
+      }
+
+      const variacoesRows = await sql`
+        SELECT *
+        FROM produto_variacoes
+        WHERE produto_id = ${produtoId}
+          AND empresa_id = ${empresaId}
+          AND is_deleted = FALSE
+      `;
+
+      const custoAtual = roundCurrency(Number(updated.custo_unitario));
+      const precoAtual = roundCurrency(Number(updated.preco_venda));
+
+      return {
+        id: updated.id,
+        empresaId: updated.empresa_id,
+        nome: updated.nome,
+        categoria: updated.categoria,
+        codigoBarras: updated.codigo_barras || undefined,
+        unidade: updated.unidade,
+        custoUnitario: custoAtual,
+        precoVenda: precoAtual,
+        estoqueAtual: Number(updated.estoque_atual),
+        estoqueMinimo: Number(updated.estoque_minimo),
+        ativo: updated.ativo,
+        possuiVariacoes: updated.possui_variacoes,
+        createdAt: new Date(updated.created_at).toISOString(),
+        updatedAt: new Date(updated.updated_at).toISOString(),
+        variacoes: variacoesRows.map((v: any) => ({
+          id: v.id,
+          produtoId: v.produto_id,
+          empresaId: v.empresa_id,
+          tamanho: v.tamanho,
+          cor: v.cor,
+          codigoBarras: v.codigo_barras || undefined,
+          custoEfetivo:
+            v.custo_unitario_proprio !== null && v.custo_unitario_proprio !== undefined
+              ? roundCurrency(Number(v.custo_unitario_proprio))
+              : custoAtual,
+          precoEfetivo:
+            v.preco_venda_proprio !== null && v.preco_venda_proprio !== undefined
+              ? roundCurrency(Number(v.preco_venda_proprio))
+              : precoAtual,
+          estoqueAtual: Number(v.estoque_atual),
+          estoqueMinimo: Number(v.estoque_minimo),
+          ativo: v.ativo,
+        })),
+      };
+    });
+  }
+
+  /**
    * Repõe estoque de produto (ou variação) e grava movimento de estoque em transação ACID
    */
   static async reporEstoque(

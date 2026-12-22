@@ -673,6 +673,25 @@ export default function App() {
                         throw new Error(msg);
                       }
                     }}
+                    onEditarProduto={async (produtoId, dadosAtualizados) => {
+                      try {
+                        const atualizado = await apiRequest<ProdutoDTO>(
+                          `/api/produtos/${produtoId}`,
+                          {
+                            method: 'PUT',
+                            body: dadosAtualizados,
+                          }
+                        );
+                        setProdutos((prev) =>
+                          prev.map((p) => (p.id === atualizado.id ? atualizado : p))
+                        );
+                      } catch (err: any) {
+                        const msg =
+                          err instanceof ApiError ? err.message : 'Erro ao atualizar produto.';
+                        setAvisoGlobal(msg);
+                        throw new Error(msg);
+                      }
+                    }}
                     onRequestSafeguard={(pId, pNome) =>
                       setSafeguardState({
                         isOpen: true,

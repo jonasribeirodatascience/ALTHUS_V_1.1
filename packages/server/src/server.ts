@@ -700,6 +700,37 @@ server.post(
   }
 );
 
+server.put(
+  '/api/produtos/:id',
+  { preHandler: [authenticate, requireSubscriptionFeature('PRODUTOS_ESTOQUE')] },
+  async (request, reply) => {
+    if (request.user.role !== 'DONO') {
+      return reply
+        .status(403)
+        .send({ error: 'Apenas o Dono pode alterar preço ou dados de produtos.' });
+    }
+    const { id } = request.params as { id: string };
+    try {
+      const atualizado = await ProdutosRepository.atualizar(
+        request.user.empresaId,
+        id,
+        request.body as any
+      );
+      await AuditoriaRepository.registrar({
+        empresaId: request.user.empresaId,
+        usuarioId: request.user.userId,
+        acao: 'ATUALIZAR_PRODUTO',
+        tabelaAfetada: 'produtos',
+        registroId: id,
+        detalhes: 'Preço ou dados cadastrais do produto atualizados pelo gestor.',
+      });
+      return atualizado;
+    } catch (err: any) {
+      return reply.status(400).send({ error: err.message || 'Erro ao atualizar produto.' });
+    }
+  }
+);
+
 server.post(
   '/api/produtos/:id/repor',
   { preHandler: [authenticate, requireSubscriptionFeature('PRODUTOS_ESTOQUE')] },

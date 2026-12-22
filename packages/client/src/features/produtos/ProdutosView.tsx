@@ -17,6 +17,7 @@ import {
   Loader2,
   CheckCircle2,
   Search,
+  Edit3,
 } from 'lucide-react';
 import {
   ProdutoDTO,
@@ -39,6 +40,21 @@ export interface ProdutosViewProps {
   onReporEstoque?: (produtoId: string, quantidadeAdicional: number) => void | Promise<void>;
   onNovoProduto?: (
     novo: Omit<ProdutoDTO, 'id' | 'createdAt' | 'updatedAt'>
+  ) => void | Promise<void>;
+  onEditarProduto?: (
+    produtoId: string,
+    dados: Partial<
+      Pick<
+        ProdutoDTO,
+        | 'nome'
+        | 'categoria'
+        | 'codigoBarras'
+        | 'unidade'
+        | 'custoUnitario'
+        | 'precoVenda'
+        | 'estoqueMinimo'
+      >
+    >
   ) => void | Promise<void>;
 }
 
@@ -70,13 +86,15 @@ export const ProdutosView: React.FC<ProdutosViewProps> = ({
   onRequestSafeguard,
   onReporEstoque,
   onNovoProduto,
+  onEditarProduto,
 }) => {
   const [filtroStatus, setFiltroStatus] = useState<'todos' | 'baixo' | 'semGiro'>('todos');
   const [busca, setBusca] = useState('');
   const [avisoSucesso, setAvisoSucesso] = useState<string | null>(null);
 
-  // Estado da caixa lateral (Drawer) de cadastro de produto
+  // Estado da caixa lateral (Drawer) de cadastro/edição de produto
   const [drawerAberto, setDrawerAberto] = useState(false);
+  const [produtoEditando, setProdutoEditando] = useState<ProdutoDTO | null>(null);
   const [salvando, setSalvando] = useState(false);
   const [nome, setNome] = useState('');
   const [categoriaSelecionada, setCategoriaSelecionada] = useState('');
@@ -186,6 +204,7 @@ export const ProdutosView: React.FC<ProdutosViewProps> = ({
   }, [custoUnitario, precoVenda]);
 
   const abrirCadastroProduto = () => {
+    setProdutoEditando(null);
     setNome('');
     setCategoriaSelecionada('');
     setCategoriaPersonalizada('');
@@ -195,6 +214,26 @@ export const ProdutosView: React.FC<ProdutosViewProps> = ({
     setPrecoVenda(undefined);
     setEstoqueAtual(undefined);
     setEstoqueMinimo(5);
+    setErroForm(null);
+    setDrawerAberto(true);
+  };
+
+  const abrirEdicaoProduto = (p: ProdutoDTO) => {
+    setProdutoEditando(p);
+    setNome(p.nome);
+    if (categoriasDisponiveis.includes(p.categoria)) {
+      setCategoriaSelecionada(p.categoria);
+      setCategoriaPersonalizada('');
+    } else {
+      setCategoriaSelecionada(OPCAO_OUTRA_CATEGORIA);
+      setCategoriaPersonalizada(p.categoria || '');
+    }
+    setCodigoBarras(p.codigoBarras || '');
+    setUnidade(p.unidade);
+    setCustoUnitario(p.custoUnitario);
+    setPrecoVenda(p.precoVenda);
+    setEstoqueAtual(p.estoqueAtual);
+    setEstoqueMinimo(p.estoqueMinimo);
     setErroForm(null);
     setDrawerAberto(true);
   };
@@ -239,25 +278,49 @@ export const ProdutosView: React.FC<ProdutosViewProps> = ({
 
     setSalvando(true);
     try {
-      if (onNovoProduto) {
-        await onNovoProduto({
-          empresaId: '',
-          nome: nomeLimpo,
-          categoria: categoriaFinal,
-          codigoBarras: codigoBarras.trim() || undefined,
-          unidade,
-          custoUnitario: custoFinal,
-          precoVenda: precoFinal,
-          estoqueAtual: estoqueFinal,
-          estoqueMinimo: minimoFinal,
-          ativo: true,
-          possuiVariacoes: false,
-        });
+      if (produtoEditando) {
+        if (onEditarProduto) {
+          await onEditarProduto(produtoEditando.id, {
+            nome: nomeLimpo,
+            categoria: categoriaFinal,
+            codigoBarras: codigoBarras.trim(),
+            unidade,
+            custoUnitario: custoFinal,
+            precoVenda: precoFinal,
+            estoqueMinimo: minimoFinal,
+          });
+        }
+        setDrawerAberto(false);
+        setProdutoEditando(null);
+        dispararSucesso(
+          `Produto "${nomeLimpo}" atualizado! Novo preço de venda: ${formatBRL(precoFinal)}.`
+        );
+      } else {
+        if (onNovoProduto) {
+          await onNovoProduto({
+            empresaId: '',
+            nome: nomeLimpo,
+            categoria: categoriaFinal,
+            codigoBarras: codigoBarras.trim() || undefined,
+            unidade,
+            custoUnitario: custoFinal,
+            precoVenda: precoFinal,
+            estoqueAtual: estoqueFinal,
+            estoqueMinimo: minimoFinal,
+            ativo: true,
+            possuiVariacoes: false,
+          });
+        }
+        setDrawerAberto(false);
+        dispararSucesso(`Produto "${nomeLimpo}" cadastrado com sucesso!`);
       }
-      setDrawerAberto(false);
-      dispararSucesso(`Produto "${nomeLimpo}" cadastrado com sucesso!`);
     } catch (err: any) {
-      setErroForm(err?.message || 'Não foi possível cadastrar o produto. Tente novamente.');
+      setErroForm(
+        err?.message ||
+          (produtoEditando
+            ? 'Não foi possível atualizar o produto. Tente novamente.'
+            : 'Não foi possível cadastrar o produto. Tente novamente.')
+      );
     } finally {
       setSalvando(false);
     }
@@ -573,7 +636,18 @@ export const ProdutosView: React.FC<ProdutosViewProps> = ({
                         )}
                       </td>
                       <td className="py-3.5 px-4 text-right">
-                        <div className="inline-flex items-center justify-end gap-3">
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          {role === 'DONO' && (
+                            <button
+                              type="button"
+                              onClick={() => abrirEdicaoProduto(p)}
+                              aria-label={`Editar preço e dados de ${p.nome}`}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#E2E8F0] text-xs font-semibold text-[#1E293B] hover:bg-[#F1F5F9] transition"
+                            >
+                              <Edit3 className="w-3.5 h-3.5 text-[#0056B3]" />
+                              <span>Editar</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => abrirModalRepor(p)}
@@ -623,10 +697,12 @@ export const ProdutosView: React.FC<ProdutosViewProps> = ({
                 </div>
                 <div>
                   <h3 id="titulo-novo-produto" className="text-base font-extrabold text-[#1E293B]">
-                    Cadastrar Novo Produto
+                    {produtoEditando ? 'Editar Produto e Preço' : 'Cadastrar Novo Produto'}
                   </h3>
                   <p className="text-xs text-[#64748B]">
-                    Preencha identificação, valores em reais e controle de estoque.
+                    {produtoEditando
+                      ? 'Atualize preço de venda, custo, categoria ou estoque mínimo.'
+                      : 'Preencha identificação, valores em reais e controle de estoque.'}
                   </p>
                 </div>
               </div>
@@ -857,6 +933,13 @@ export const ProdutosView: React.FC<ProdutosViewProps> = ({
                     </span>
                   </div>
                 )}
+
+                {produtoEditando && (
+                  <p className="text-[11px] text-[#64748B] bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-3 py-2">
+                    A alteração de preço ou custo vale para <strong>novas vendas</strong>. O
+                    histórico de vendas anteriores permanece intacto.
+                  </p>
+                )}
               </div>
 
               {/* BLOCO 3: CONTROLE DE ESTOQUE (CAMPOS NUMÉRICOS DE QUANTIDADE) */}
@@ -903,30 +986,57 @@ export const ProdutosView: React.FC<ProdutosViewProps> = ({
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  {/* Número: Estoque inicial */}
-                  <div>
-                    <label
-                      htmlFor="prod-estoque"
-                      className="block text-xs font-bold text-[#1E293B] mb-1.5"
-                    >
-                      Quantidade inicial em estoque
-                    </label>
-                    <div className="flex items-stretch rounded-xl border border-[#CBD5E1] bg-white overflow-hidden focus-within:border-[#0056B3] focus-within:ring-2 focus-within:ring-[#0056B3]/15 transition">
-                      <NumericInput
-                        id="prod-estoque"
-                        allowEmpty
-                        integer={unidade === 'un'}
-                        min={0}
-                        placeholder={unidade === 'un' ? '0' : '0,000'}
-                        value={estoqueAtual}
-                        onChangeOptional={(val) => setEstoqueAtual(val)}
-                        className="w-full px-3.5 py-2.5 min-h-[44px] text-sm font-bold text-[#1E293B] placeholder-[#94A3B8] tabular-nums focus:outline-none bg-transparent"
-                      />
-                      <span className="px-3 flex items-center justify-center bg-[#F1F5F9] border-l border-[#CBD5E1] text-xs font-bold text-[#0056B3] uppercase select-none">
-                        {unidade}
+                  {/* Número: Estoque inicial (ou saldo atual somente leitura na edição) */}
+                  {produtoEditando ? (
+                    <div>
+                      <span className="block text-xs font-bold text-[#1E293B] mb-1.5">
+                        Estoque atual
                       </span>
+                      <div className="flex items-center justify-between px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] text-sm font-bold text-[#1E293B] tabular-nums">
+                        <span>
+                          {produtoEditando.estoqueAtual} {produtoEditando.unidade}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const alvo = produtoEditando;
+                            setDrawerAberto(false);
+                            abrirModalRepor(alvo);
+                          }}
+                          className="text-xs font-bold text-[#0056B3] hover:underline"
+                        >
+                          Repor
+                        </button>
+                      </div>
+                      <p className="text-[11px] text-[#64748B] mt-1">
+                        Para adicionar saldo, use o botão Repor (gera histórico).
+                      </p>
                     </div>
-                  </div>
+                  ) : (
+                    <div>
+                      <label
+                        htmlFor="prod-estoque"
+                        className="block text-xs font-bold text-[#1E293B] mb-1.5"
+                      >
+                        Quantidade inicial em estoque
+                      </label>
+                      <div className="flex items-stretch rounded-xl border border-[#CBD5E1] bg-white overflow-hidden focus-within:border-[#0056B3] focus-within:ring-2 focus-within:ring-[#0056B3]/15 transition">
+                        <NumericInput
+                          id="prod-estoque"
+                          allowEmpty
+                          integer={unidade === 'un'}
+                          min={0}
+                          placeholder={unidade === 'un' ? '0' : '0,000'}
+                          value={estoqueAtual}
+                          onChangeOptional={(val) => setEstoqueAtual(val)}
+                          className="w-full px-3.5 py-2.5 min-h-[44px] text-sm font-bold text-[#1E293B] placeholder-[#94A3B8] tabular-nums focus:outline-none bg-transparent"
+                        />
+                        <span className="px-3 flex items-center justify-center bg-[#F1F5F9] border-l border-[#CBD5E1] text-xs font-bold text-[#0056B3] uppercase select-none">
+                          {unidade}
+                        </span>
+                      </div>
+                    </div>
+                  )}
 
                   {/* Número: Estoque mínimo */}
                   <div>
@@ -983,7 +1093,7 @@ export const ProdutosView: React.FC<ProdutosViewProps> = ({
                 ) : (
                   <>
                     <Check className="w-4 h-4" />
-                    <span>Cadastrar produto</span>
+                    <span>{produtoEditando ? 'Salvar alterações' : 'Cadastrar produto'}</span>
                   </>
                 )}
               </button>
