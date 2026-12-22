@@ -22,6 +22,7 @@ import {
   PanelLeftOpen,
   FileSpreadsheet,
   HelpCircle,
+  Sparkles,
 } from 'lucide-react';
 import { UserRole } from '@althus/shared';
 import { AlthusLogo } from './AlthusLogo';
@@ -30,6 +31,7 @@ export type TabId =
   | 'dashboard'
   | 'pdv'
   | 'produtos'
+  | 'fornecedores'
   | 'compras'
   | 'nfe'
   | 'importacao'
@@ -93,9 +95,10 @@ const sidebarMenu: SidebarGroupItem[] = [
     icon: Truck,
     donoOnly: true,
     subItems: [
-      { id: 'compras', label: 'Gestão de Compras (CRUD)', donoOnly: true },
+      { id: 'fornecedores', label: 'Cadastro de Fornecedores', donoOnly: true },
+      { id: 'compras', label: 'Gestão de Compras', donoOnly: true },
       { id: 'nfe', label: 'Entrada por Nota Fiscal (XML)', donoOnly: true },
-      { id: 'importacao', label: 'Importar Histórico CSV', donoOnly: true },
+      { id: 'importacao', label: 'Importar Planilhas (CSV/Excel)', donoOnly: true },
     ],
   },
   {
@@ -131,6 +134,15 @@ const sidebarMenu: SidebarGroupItem[] = [
     icon: FileSpreadsheet,
     tabId: 'dre',
     donoOnly: true,
+  },
+  // IA & Insights Gerenciais
+  {
+    key: 'iaInsights',
+    label: 'IA & Insights',
+    icon: Sparkles,
+    tabId: 'iaInsights',
+    donoOnly: true,
+    badge: 'Em breve',
   },
   // V-10: Aba "Metas e plano de ação" (em desenvolvimento) com selo "Em breve"
   {

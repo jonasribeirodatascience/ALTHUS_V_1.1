@@ -8,19 +8,23 @@ import {
   Target,
   Lock,
   Info,
+  CheckCircle2,
+  ArrowRight,
 } from 'lucide-react';
+import { AlertaDTO } from '@althus/shared';
 import { TabId } from '../../components/Navigation';
 
 export interface IaInsightsViewProps {
+  alertas?: AlertaDTO[];
   onNavigate?: (tab: TabId) => void;
 }
 
 /**
- * Ecrã IA & Insights (fiel a assets/IA & Insights@2x.png)
- * Configurado como Vitrine de Curiosidade ("Em Desenvolvimento"), deixando explícito
- * que o assistente de IA conversacional ainda não foi desenvolvido e não está disponível no MVP.
+ * Ecrã IA & Insights
+ * Exibe alertas reais e acionáveis calculados agora sobre os dados da loja,
+ * além da prévia transparente do assistente de IA conversacional ("Em breve").
  */
-export const IaInsightsView: React.FC<IaInsightsViewProps> = ({ onNavigate }) => {
+export const IaInsightsView: React.FC<IaInsightsViewProps> = ({ alertas = [], onNavigate }) => {
   const [pergunta, setPergunta] = useState('');
   const [avisoInteracao, setAvisoInteracao] = useState(false);
 
@@ -115,6 +119,75 @@ export const IaInsightsView: React.FC<IaInsightsViewProps> = ({ onNavigate }) =>
             </div>
           )}
         </div>
+      </section>
+
+      {/* INSIGHTS E ALERTAS REAIS ATIVOS HOJE SOBRE OS DADOS DA SUA LOJA */}
+      <section className="althus-card p-5 space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] pb-3">
+          <div>
+            <h3 className="text-sm font-bold text-[#1E293B]">
+              Diagnóstico Automático Ativo Hoje ({alertas.length} ponto{alertas.length === 1 ? '' : 's'} de atenção)
+            </h3>
+            <p className="text-xs text-[#64748B]">
+              Regras financeiras e de estoque executadas em tempo real sobre os dados reais da sua empresa.
+            </p>
+          </div>
+          {onNavigate && (
+            <button
+              type="button"
+              onClick={() => onNavigate('dashboard')}
+              className="inline-flex items-center gap-1 text-xs font-bold text-[#0056B3] hover:underline"
+            >
+              <span>Abrir Painel Geral</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+
+        {alertas.length === 0 ? (
+          <div className="p-4 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] text-[#065F46] text-xs font-medium flex items-center gap-2.5">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>
+              Nenhum alerta crítico detectado neste momento! Conforme você registra vendas, produtos
+              e despesas, os diagnósticos automáticos aparecem aqui.
+            </span>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {alertas.map((alerta) => (
+              <div
+                key={alerta.id}
+                className={`p-3.5 rounded-xl border text-xs space-y-1.5 ${
+                  alerta.nivel === 'CRITICO'
+                    ? 'bg-[#FEF2F2] border-[#FECACA]'
+                    : alerta.nivel === 'ATENCAO'
+                      ? 'bg-[#FFFBEB] border-[#FDE68A]'
+                      : 'bg-[#EFF6FF] border-[#BFDBFE]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <strong className="text-[#1E293B] font-bold">{alerta.titulo}</strong>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                      alerta.nivel === 'CRITICO'
+                        ? 'bg-[#FEE2E2] text-[#B91C1C]'
+                        : alerta.nivel === 'ATENCAO'
+                          ? 'bg-[#FEF3C7] text-[#B45309]'
+                          : 'bg-[#DBEAFE] text-[#1D4ED8]'
+                    }`}
+                  >
+                    {alerta.nivel === 'CRITICO'
+                      ? 'Crítico'
+                      : alerta.nivel === 'ATENCAO'
+                        ? 'Atenção'
+                        : 'Informativo'}
+                  </span>
+                </div>
+                <p className="text-[#475569] leading-relaxed">{alerta.mensagem}</p>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
 
       {/* CABEÇALHO DA VITRINE DE RECOMENDAÇÕES */}

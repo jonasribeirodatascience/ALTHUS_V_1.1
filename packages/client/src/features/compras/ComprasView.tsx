@@ -9,13 +9,16 @@ import {
   AlertTriangle,
   RefreshCw,
   FileCode2,
+  Truck,
 } from 'lucide-react';
-import { CompraDTO, UserRole, formatBRL } from '@althus/shared';
+import { CompraDTO, FornecedorDTO, UserRole, formatBRL } from '@althus/shared';
 import { MetricValue } from '../../components/MetricValue';
+import { NumericInput } from '../../components/NumericInput';
 import { TabId } from '../../components/Navigation';
 
 export interface ComprasViewProps {
   compras: CompraDTO[];
+  fornecedores?: FornecedorDTO[];
   role: UserRole;
   onSalvarCompra: (compra: CompraDTO) => void;
   onExcluirCompra: (compraId: string, descricao: string, valor: number) => void;
@@ -24,6 +27,7 @@ export interface ComprasViewProps {
 
 export const ComprasView: React.FC<ComprasViewProps> = ({
   compras,
+  fornecedores = [],
   role,
   onSalvarCompra,
   onExcluirCompra,
@@ -36,7 +40,7 @@ export const ComprasView: React.FC<ComprasViewProps> = ({
 
   const [fornecedorNome, setFornecedorNome] = useState('');
   const [numeroNota, setNumeroNota] = useState('');
-  const [valorTotal, setValorTotal] = useState('');
+  const [valorTotal, setValorTotal] = useState<number>(0);
   const [dataCompra, setDataCompra] = useState(new Date().toISOString().substring(0, 10));
   const [status, setStatus] = useState<'CONFIRMADA' | 'CANCELADA'>('CONFIRMADA');
   const [erroFornecedor, setErroFornecedor] = useState<string | null>(null);
@@ -51,7 +55,7 @@ export const ComprasView: React.FC<ComprasViewProps> = ({
     setConflitoVersao(false);
     setFornecedorNome('');
     setNumeroNota('');
-    setValorTotal('');
+    setValorTotal(0);
     setDataCompra(new Date().toISOString().substring(0, 10));
     setStatus('CONFIRMADA');
     setErroFornecedor(null);
@@ -65,7 +69,7 @@ export const ComprasView: React.FC<ComprasViewProps> = ({
     setConflitoVersao(false);
     setFornecedorNome(c.fornecedorNome);
     setNumeroNota(c.numeroNota || '');
-    setValorTotal(String(c.valorTotal));
+    setValorTotal(c.valorTotal);
     setDataCompra(c.dataCompra);
     setStatus(c.status);
     setErroFornecedor(null);
@@ -83,7 +87,7 @@ export const ComprasView: React.FC<ComprasViewProps> = ({
       return;
     }
 
-    const valNum = Number(valorTotal.replace(',', '.'));
+    const valNum = Number(valorTotal);
     if (isNaN(valNum) || valNum <= 0) {
       setErroValor('Informe um valor positivo válido para a compra.');
       return;
@@ -146,16 +150,26 @@ export const ComprasView: React.FC<ComprasViewProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
           {onNavigate && (
-            <button
-              type="button"
-              onClick={() => onNavigate('nfe')}
-              className="inline-flex items-center gap-2 px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#CBD5E1] text-xs font-bold text-[#1E293B] hover:bg-[#F8FAFC] transition"
-            >
-              <FileCode2 className="w-4 h-4 text-[#0056B3]" />
-              <span>Importar XML de Nota</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => onNavigate('fornecedores')}
+                className="inline-flex items-center gap-2 px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#CBD5E1] text-xs font-bold text-[#1E293B] hover:bg-[#F8FAFC] transition"
+              >
+                <Truck className="w-4 h-4 text-[#0056B3]" />
+                <span>Fornecedores ({fornecedores.filter((f) => !f.deletedAt).length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('nfe')}
+                className="inline-flex items-center gap-2 px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#CBD5E1] text-xs font-bold text-[#1E293B] hover:bg-[#F8FAFC] transition"
+              >
+                <FileCode2 className="w-4 h-4 text-[#0056B3]" />
+                <span>Importar XML de Nota</span>
+              </button>
+            </>
           )}
           <button
             type="button"
@@ -310,9 +324,10 @@ export const ComprasView: React.FC<ComprasViewProps> = ({
                 </label>
                 <input
                   type="text"
+                  list="lista-fornecedores-cadastrados"
                   value={fornecedorNome}
                   onChange={(e) => setFornecedorNome(e.target.value)}
-                  placeholder="Ex.: Atacadão Distribuidora Sul"
+                  placeholder="Selecione ou digite o fornecedor..."
                   autoFocus
                   className={`w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border text-sm focus:outline-none ${
                     erroFornecedor
@@ -320,6 +335,13 @@ export const ComprasView: React.FC<ComprasViewProps> = ({
                       : 'border-[#CBD5E1] focus:border-[#0056B3]'
                   }`}
                 />
+                <datalist id="lista-fornecedores-cadastrados">
+                  {fornecedores
+                    .filter((f) => !f.deletedAt)
+                    .map((f) => (
+                      <option key={f.id} value={f.nome} />
+                    ))}
+                </datalist>
                 {erroFornecedor && (
                   <p className="text-xs text-[#B91C1C] font-semibold mt-1">{erroFornecedor}</p>
                 )}
@@ -329,18 +351,22 @@ export const ComprasView: React.FC<ComprasViewProps> = ({
                 <label className="block text-xs font-bold text-[#1E293B] mb-1">
                   Valor Total da Nota (R$) *
                 </label>
-                <input
-                  type="number"
-                  step="0.01"
-                  value={valorTotal}
-                  onChange={(e) => setValorTotal(e.target.value)}
-                  placeholder="0,00"
-                  className={`w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border text-sm focus:outline-none tabular-nums ${
-                    erroValor
-                      ? 'border-[#EF4444] bg-[#FEF2F2]'
-                      : 'border-[#CBD5E1] focus:border-[#0056B3]'
-                  }`}
-                />
+                <div className="relative">
+                  <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-[#64748B]">
+                    R$
+                  </span>
+                  <NumericInput
+                    min={0}
+                    value={valorTotal}
+                    onChange={setValorTotal}
+                    placeholder="0,00"
+                    className={`w-full pl-10 pr-3.5 py-2.5 min-h-[44px] rounded-xl border text-sm font-bold focus:outline-none tabular-nums ${
+                      erroValor
+                        ? 'border-[#EF4444] bg-[#FEF2F2]'
+                        : 'border-[#CBD5E1] focus:border-[#0056B3]'
+                    }`}
+                  />
+                </div>
                 {erroValor && (
                   <p className="text-xs text-[#B91C1C] font-semibold mt-1">{erroValor}</p>
                 )}
@@ -385,23 +411,6 @@ export const ComprasView: React.FC<ComprasViewProps> = ({
                   <option value="CANCELADA">Nota cancelada</option>
                 </select>
               </div>
-
-              {editandoId && (
-                <div className="pt-2 border-t border-[#EDF2F7]">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const atual = compras.find((c) => c.id === editandoId);
-                      if (atual) {
-                        onSalvarCompra({ ...atual, version: (atual.version || 1) + 1 });
-                      }
-                    }}
-                    className="text-[11px] text-[#64748B] hover:text-[#0056B3] underline"
-                  >
-                    Simular edição concorrente (teste de conflito V-06)
-                  </button>
-                </div>
-              )}
 
               <div className="pt-4 flex items-center gap-3">
                 <button

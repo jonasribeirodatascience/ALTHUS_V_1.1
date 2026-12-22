@@ -18,10 +18,12 @@ import {
   Decimal,
   DevolucaoDTO,
   FechamentoCaixaDTO,
+  FornecedorDTO,
   NfeCompraDTO,
   TituloReceberDTO,
   calcularAmortizacaoTitulo,
   cleanDocument,
+  isValidDocument,
   roundCurrency,
   validarValorDespesa,
   validarValorReceita,
@@ -239,6 +241,232 @@ export class ClientesRepository {
           updated_at = NOW()
         WHERE id = ${clienteId}
           AND empresa_id = ${empresaId}
+      `;
+    });
+  }
+}
+
+export class FornecedoresRepository {
+  static async listar(empresaId: string): Promise<FornecedorDTO[]> {
+    return withTenantContext(empresaId, async (sql) => {
+      const rows = await sql`
+        SELECT
+          f.*,
+          COALESCE((
+            SELECT SUM(c.valor_total)
+            FROM compras c
+            WHERE c.empresa_id = f.empresa_id
+              AND c.is_deleted = FALSE
+              AND c.status = 'CONFIRMADA'
+              AND (
+                LOWER(TRIM(c.fornecedor_nome)) = LOWER(TRIM(f.nome))
+                OR (f.razao_social IS NOT NULL AND LOWER(TRIM(c.fornecedor_nome)) = LOWER(TRIM(f.razao_social)))
+              )
+          ), 0) AS total_comprado,
+          COALESCE((
+            SELECT COUNT(*)::int
+            FROM compras c
+            WHERE c.empresa_id = f.empresa_id
+              AND c.is_deleted = FALSE
+              AND c.status = 'CONFIRMADA'
+              AND (
+                LOWER(TRIM(c.fornecedor_nome)) = LOWER(TRIM(f.nome))
+                OR (f.razao_social IS NOT NULL AND LOWER(TRIM(c.fornecedor_nome)) = LOWER(TRIM(f.razao_social)))
+              )
+          ), 0) AS quantidade_compras
+        FROM fornecedores f
+        WHERE f.empresa_id = ${empresaId}
+          AND f.is_deleted = FALSE
+        ORDER BY f.nome ASC
+      `;
+
+      return rows.map((row: any) => {
+        let docMasked: string | undefined;
+        if (row.documento_encrypted) {
+          try {
+            docMasked = maskDoc(decryptSensitive(row.documento_encrypted));
+          } catch {
+            docMasked = undefined;
+          }
+        }
+        return {
+          id: row.id,
+          empresaId: row.empresa_id,
+          nome: row.nome,
+          razaoSocial: row.razao_social || undefined,
+          documentoMasked: docMasked,
+          categoria: row.categoria || 'Geral',
+          contatoNome: row.contato_nome || undefined,
+          telefone: row.telefone || undefined,
+          email: row.email || undefined,
+          endereco: row.endereco || undefined,
+          prazoEntregaDias:
+            row.prazo_entrega_dias !== null && row.prazo_entrega_dias !== undefined
+              ? Number(row.prazo_entrega_dias)
+              : undefined,
+          condicaoPagamento: row.condicao_pagamento || undefined,
+          observacoes: row.observacoes || undefined,
+          ativo: Boolean(row.ativo),
+          totalComprado: roundCurrency(Number(row.total_comprado ?? 0)),
+          quantidadeCompras: Number(row.quantidade_compras ?? 0),
+          version: Number(row.version ?? 1),
+          createdAt: new Date(row.created_at).toISOString(),
+          updatedAt: new Date(row.updated_at).toISOString(),
+        };
+      });
+    });
+  }
+
+  static async salvar(
+    empresaId: string,
+    input: {
+      id?: string;
+      nome: string;
+      razaoSocial?: string;
+      documento?: string;
+      categoria?: string;
+      contatoNome?: string;
+      telefone?: string;
+      email?: string;
+      endereco?: string;
+      prazoEntregaDias?: number;
+      condicaoPagamento?: string;
+      observacoes?: string;
+      ativo?: boolean;
+    }
+  ): Promise<FornecedorDTO> {
+    const nomeLimpo = (input.nome || '').trim();
+    if (nomeLimpo.length < 2) {
+      throw new Error('Informe o nome do fornecedor (mínimo 2 caracteres).');
+    }
+
+    const cleanDoc = input.documento ? cleanDocument(input.documento) : '';
+    if (cleanDoc.length > 0 && !isValidDocument(cleanDoc)) {
+      throw new Error('CPF ou CNPJ do fornecedor inválido. Verifique os dígitos informados.');
+    }
+
+    if (
+      input.prazoEntregaDias !== undefined &&
+      input.prazoEntregaDias !== null &&
+      Number(input.prazoEntregaDias) < 0
+    ) {
+      throw new Error('O prazo de entrega não pode ser negativo.');
+    }
+
+    const docEncrypted = cleanDoc.length >= 11 ? encryptSensitive(cleanDoc) : null;
+    const docBlind = cleanDoc.length >= 11 ? generateBlindIndex(cleanDoc) : null;
+    const prazoDias =
+      input.prazoEntregaDias !== undefined && input.prazoEntregaDias !== null
+        ? Math.max(0, Math.round(Number(input.prazoEntregaDias)))
+        : null;
+
+    return withTenantContext(empresaId, async (sql) => {
+      let row: any;
+      if (input.id) {
+        [row] = await sql`
+          UPDATE fornecedores
+          SET
+            nome = ${nomeLimpo},
+            razao_social = ${input.razaoSocial?.trim() || null},
+            documento_encrypted = COALESCE(${docEncrypted}, documento_encrypted),
+            documento_blind_index = COALESCE(${docBlind}, documento_blind_index),
+            categoria = ${(input.categoria || 'Geral').trim() || 'Geral'},
+            contato_nome = ${input.contatoNome?.trim() || null},
+            telefone = ${input.telefone?.trim() || null},
+            email = ${input.email?.trim() || null},
+            endereco = ${input.endereco?.trim() || null},
+            prazo_entrega_dias = ${prazoDias},
+            condicao_pagamento = ${input.condicaoPagamento?.trim() || null},
+            observacoes = ${input.observacoes?.trim() || null},
+            ativo = COALESCE(${input.ativo ?? null}, ativo),
+            version = version + 1,
+            updated_at = NOW()
+          WHERE id = ${input.id}
+            AND empresa_id = ${empresaId}
+            AND is_deleted = FALSE
+          RETURNING *
+        `;
+      } else {
+        [row] = await sql`
+          INSERT INTO fornecedores (
+            empresa_id,
+            nome,
+            razao_social,
+            documento_encrypted,
+            documento_blind_index,
+            categoria,
+            contato_nome,
+            telefone,
+            email,
+            endereco,
+            prazo_entrega_dias,
+            condicao_pagamento,
+            observacoes,
+            ativo
+          ) VALUES (
+            ${empresaId},
+            ${nomeLimpo},
+            ${input.razaoSocial?.trim() || null},
+            ${docEncrypted},
+            ${docBlind},
+            ${(input.categoria || 'Geral').trim() || 'Geral'},
+            ${input.contatoNome?.trim() || null},
+            ${input.telefone?.trim() || null},
+            ${input.email?.trim() || null},
+            ${input.endereco?.trim() || null},
+            ${prazoDias},
+            ${input.condicaoPagamento?.trim() || null},
+            ${input.observacoes?.trim() || null},
+            ${input.ativo ?? true}
+          )
+          RETURNING *
+        `;
+      }
+
+      if (!row) throw new Error('Fornecedor não encontrado.');
+
+      let docMasked: string | undefined;
+      if (row.documento_encrypted) {
+        try {
+          docMasked = maskDoc(decryptSensitive(row.documento_encrypted));
+        } catch {
+          docMasked = undefined;
+        }
+      }
+
+      return {
+        id: row.id,
+        empresaId: row.empresa_id,
+        nome: row.nome,
+        razaoSocial: row.razao_social || undefined,
+        documentoMasked: docMasked,
+        categoria: row.categoria || 'Geral',
+        contatoNome: row.contato_nome || undefined,
+        telefone: row.telefone || undefined,
+        email: row.email || undefined,
+        endereco: row.endereco || undefined,
+        prazoEntregaDias:
+          row.prazo_entrega_dias !== null && row.prazo_entrega_dias !== undefined
+            ? Number(row.prazo_entrega_dias)
+            : undefined,
+        condicaoPagamento: row.condicao_pagamento || undefined,
+        observacoes: row.observacoes || undefined,
+        ativo: Boolean(row.ativo),
+        totalComprado: 0,
+        quantidadeCompras: 0,
+        version: Number(row.version ?? 1),
+        createdAt: new Date(row.created_at).toISOString(),
+        updatedAt: new Date(row.updated_at).toISOString(),
+      };
+    });
+  }
+
+  static async softDelete(empresaId: string, fornecedorId: string): Promise<void> {
+    await withTenantContext(empresaId, async (sql) => {
+      await sql`
+        UPDATE fornecedores
+        SET is_deleted = TRUE, deleted_at = NOW(), ativo = FALSE, updated_at = NOW()
+        WHERE id = ${fornecedorId} AND empresa_id = ${empresaId}
       `;
     });
   }
@@ -736,6 +964,39 @@ export class NfeRepository {
           ${roundCurrency(dadosNfe.valorTotalNfe)}
         )
       `;
+
+      // Cadastra automaticamente o fornecedor se ainda não existir em fornecedores
+      if (dadosNfe.razaoSocialEmitente && dadosNfe.razaoSocialEmitente.trim().length >= 2) {
+        const docEmit = cleanDocument(dadosNfe.cnpjEmitente || '');
+        const docBlind = docEmit.length >= 11 ? generateBlindIndex(docEmit) : null;
+        const docEnc = docEmit.length >= 11 ? encryptSensitive(docEmit) : null;
+        const fornExiste = await sql`
+          SELECT id FROM fornecedores
+          WHERE empresa_id = ${empresaId}
+            AND is_deleted = FALSE
+            AND (
+              (${docBlind}::text IS NOT NULL AND documento_blind_index = ${docBlind})
+              OR LOWER(TRIM(nome)) = LOWER(TRIM(${dadosNfe.razaoSocialEmitente}))
+              OR LOWER(TRIM(COALESCE(razao_social, ''))) = LOWER(TRIM(${dadosNfe.razaoSocialEmitente}))
+            )
+          LIMIT 1
+        `;
+        if (fornExiste.length === 0) {
+          await sql`
+            INSERT INTO fornecedores (
+              empresa_id, nome, razao_social, documento_encrypted, documento_blind_index, categoria, observacoes
+            ) VALUES (
+              ${empresaId},
+              ${dadosNfe.razaoSocialEmitente.slice(0, 180)},
+              ${dadosNfe.razaoSocialEmitente.slice(0, 200)},
+              ${docEnc},
+              ${docBlind},
+              'Fornecedor NF-e',
+              ${`Cadastrado automaticamente via XML NF-e nº ${dadosNfe.numeroNfe}`}
+            )
+          `;
+        }
+      }
 
       // Registra também na tabela de compras para alimentar o módulo de Compras
       let compraRegistrada = false;

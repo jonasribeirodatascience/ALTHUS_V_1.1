@@ -671,7 +671,7 @@ ALTER TABLE empresas ADD COLUMN IF NOT EXISTS feature_flags JSONB NOT NULL DEFAU
 ALTER TABLE empresas ADD COLUMN IF NOT EXISTS plano_assinatura VARCHAR(30) NOT NULL DEFAULT 'PROFISSIONAL' CHECK (plano_assinatura IN ('ESSENCIAL', 'PROFISSIONAL', 'ENTERPRISE'));
 ALTER TABLE empresas ADD COLUMN IF NOT EXISTS status_assinatura VARCHAR(20) NOT NULL DEFAULT 'ATIVA';
 ALTER TABLE empresas DROP CONSTRAINT IF EXISTS empresas_status_assinatura_check;
-ALTER TABLE empresas ADD CONSTRAINT empresas_status_assinatura_check CHECK (status_assinatura IN ('ATIVA', 'ATRASADA', 'INADIMPLENTE', 'SUSPENSA', 'CANCELADA'));
+ALTER TABLE empresas ADD CONSTRAINT empresas_status_assinatura_check CHECK (status_assinatura IN ('TRIAL', 'TRIAL_EXPIRADO', 'ATIVA', 'ATRASADA', 'INADIMPLENTE', 'SUSPENSA', 'CANCELADA'));
 ALTER TABLE empresas ADD COLUMN IF NOT EXISTS version INT NOT NULL DEFAULT 1;
 
 -- 15.2. Evolução da Tabela usuarios (V-01, V-02, V-03, V-16)
@@ -1216,6 +1216,46 @@ CREATE POLICY tenant_isolation_faturas ON faturas_assinatura
 
 DROP POLICY IF EXISTS tenant_isolation_academy_progresso ON academy_progresso_usuario;
 CREATE POLICY tenant_isolation_academy_progresso ON academy_progresso_usuario
+    FOR ALL
+    USING (empresa_id = (SELECT get_current_empresa_id()))
+    WITH CHECK (empresa_id = (SELECT get_current_empresa_id()));
+
+-- 16.6.1. Cadastro de Fornecedores Multi-Tenant (RLS + Soft Delete + Criptografia de Documento)
+CREATE TABLE IF NOT EXISTS fornecedores (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    empresa_id UUID NOT NULL REFERENCES empresas(id) ON DELETE RESTRICT,
+    nome VARCHAR(180) NOT NULL,
+    razao_social VARCHAR(200),
+    documento_encrypted TEXT,
+    documento_blind_index VARCHAR(64),
+    categoria VARCHAR(80) NOT NULL DEFAULT 'Geral',
+    contato_nome VARCHAR(120),
+    telefone VARCHAR(40),
+    email VARCHAR(160),
+    endereco TEXT,
+    prazo_entrega_dias INT CHECK (prazo_entrega_dias IS NULL OR prazo_entrega_dias >= 0),
+    condicao_pagamento VARCHAR(80),
+    observacoes TEXT,
+    ativo BOOLEAN NOT NULL DEFAULT TRUE,
+    version INT NOT NULL DEFAULT 1,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    is_deleted BOOLEAN NOT NULL DEFAULT FALSE,
+    deleted_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_fornecedores_empresa ON fornecedores(empresa_id) WHERE is_deleted = FALSE;
+CREATE INDEX IF NOT EXISTS idx_fornecedores_doc_blind ON fornecedores(empresa_id, documento_blind_index) WHERE documento_blind_index IS NOT NULL AND is_deleted = FALSE;
+
+DROP TRIGGER IF EXISTS tg_prevent_delete_fornecedores ON fornecedores;
+CREATE TRIGGER tg_prevent_delete_fornecedores
+    BEFORE DELETE ON fornecedores
+    FOR EACH ROW EXECUTE FUNCTION fn_prevent_physical_delete();
+
+ALTER TABLE fornecedores ENABLE ROW LEVEL SECURITY;
+ALTER TABLE fornecedores FORCE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS tenant_isolation_fornecedores ON fornecedores;
+CREATE POLICY tenant_isolation_fornecedores ON fornecedores
     FOR ALL
     USING (empresa_id = (SELECT get_current_empresa_id()))
     WITH CHECK (empresa_id = (SELECT get_current_empresa_id()));

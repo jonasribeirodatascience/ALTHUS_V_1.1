@@ -87,6 +87,7 @@ import {
   ClientesRepository,
   ComprasRepository,
   DevolucoesRepository,
+  FornecedoresRepository,
   NfeRepository,
   TitulosReceberRepository,
 } from './db/repositories/operacionalRepositories.js';
@@ -1090,6 +1091,87 @@ server.delete(
       sucesso: true,
       operacao: 'SOFT_DELETE',
       mensagem: 'Despesa arquivada com sucesso (Soft Delete).',
+    };
+  }
+);
+
+server.get(
+  '/api/fornecedores',
+  { preHandler: [authenticate, requireSubscriptionFeature('COMPRAS')] },
+  async (request, reply) => {
+    if (request.user.role !== 'DONO') return reply.status(403).send({ error: 'Acesso negado.' });
+    return FornecedoresRepository.listar(request.user.empresaId);
+  }
+);
+
+server.post(
+  '/api/fornecedores',
+  { preHandler: [authenticate, requireSubscriptionFeature('COMPRAS')] },
+  async (request, reply) => {
+    if (request.user.role !== 'DONO') return reply.status(403).send({ error: 'Acesso negado.' });
+    try {
+      const salvo = await FornecedoresRepository.salvar(
+        request.user.empresaId,
+        request.body as any
+      );
+      await AuditoriaRepository.registrar({
+        empresaId: request.user.empresaId,
+        usuarioId: request.user.userId,
+        acao: 'CRIAR_FORNECEDOR',
+        tabelaAfetada: 'fornecedores',
+        registroId: salvo.id,
+        detalhes: `Fornecedor: ${salvo.nome}`,
+      });
+      return reply.status(201).send(salvo);
+    } catch (err: any) {
+      return reply.status(400).send({ error: err.message });
+    }
+  }
+);
+
+server.put(
+  '/api/fornecedores/:id',
+  { preHandler: [authenticate, requireSubscriptionFeature('COMPRAS')] },
+  async (request, reply) => {
+    if (request.user.role !== 'DONO') return reply.status(403).send({ error: 'Acesso negado.' });
+    const { id } = request.params as { id: string };
+    try {
+      const salvo = await FornecedoresRepository.salvar(request.user.empresaId, {
+        ...(request.body as any),
+        id,
+      });
+      await AuditoriaRepository.registrar({
+        empresaId: request.user.empresaId,
+        usuarioId: request.user.userId,
+        acao: 'ATUALIZAR_FORNECEDOR',
+        tabelaAfetada: 'fornecedores',
+        registroId: salvo.id,
+      });
+      return salvo;
+    } catch (err: any) {
+      return reply.status(400).send({ error: err.message });
+    }
+  }
+);
+
+server.delete(
+  '/api/fornecedores/:id',
+  { preHandler: [authenticate, requireSubscriptionFeature('COMPRAS')] },
+  async (request, reply) => {
+    if (request.user.role !== 'DONO') return reply.status(403).send({ error: 'Acesso negado.' });
+    const { id } = request.params as { id: string };
+    await FornecedoresRepository.softDelete(request.user.empresaId, id);
+    await AuditoriaRepository.registrar({
+      empresaId: request.user.empresaId,
+      usuarioId: request.user.userId,
+      acao: 'SOFT_DELETE_FORNECEDOR',
+      tabelaAfetada: 'fornecedores',
+      registroId: id,
+    });
+    return {
+      sucesso: true,
+      operacao: 'SOFT_DELETE',
+      mensagem: 'Fornecedor arquivado com sucesso (Soft Delete).',
     };
   }
 );

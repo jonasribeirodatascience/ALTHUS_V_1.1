@@ -8,6 +8,7 @@ import {
   EmpresaDTO,
   FeatureKey,
   FechamentoCaixaDTO,
+  FornecedorDTO,
   ParametrosPrecificacao,
   ProdutoDTO,
   RecursoDestrutivel,
@@ -37,6 +38,7 @@ import { DashboardView } from './features/dashboard/DashboardView';
 import { PdvView, ItemCarrinho } from './features/pdv/PdvView';
 import { ProdutosView } from './features/produtos/ProdutosView';
 import { DespesasView } from './features/despesas/DespesasView';
+import { FornecedoresView } from './features/fornecedores/FornecedoresView';
 import { ComprasView } from './features/compras/ComprasView';
 import { CaixaView } from './features/caixa/CaixaView';
 import { DevolucoesView } from './features/devolucoes/DevolucoesView';
@@ -69,6 +71,7 @@ const FEATURE_POR_ABA: Partial<Record<TabId, { feature: FeatureKey; titulo: stri
   precificacao: { feature: 'PRECIFICACAO', titulo: 'Calculadora de Precificação' },
   contasReceber: { feature: 'CONTAS_RECEBER', titulo: 'Contas a Receber (Fiado)' },
   devolucoes: { feature: 'DEVOLUCOES', titulo: 'Trocas e Devoluções' },
+  fornecedores: { feature: 'COMPRAS', titulo: 'Cadastro de Fornecedores' },
   compras: { feature: 'COMPRAS', titulo: 'Gestão de Compras e Fornecedores' },
   academy: { feature: 'ACADEMY', titulo: 'Conteúdos Educativos (Academy)' },
   iaInsights: { feature: 'IA_INSIGHTS', titulo: 'IA & Insights Gerenciais' },
@@ -163,6 +166,7 @@ export default function App() {
   // Dados reais carregados do Supabase via API
   const [produtos, setProdutos] = useState<ProdutoDTO[]>([]);
   const [despesas, setDespesas] = useState<DespesaDTO[]>([]);
+  const [fornecedores, setFornecedores] = useState<FornecedorDTO[]>([]);
   const [compras, setCompras] = useState<CompraDTO[]>([]);
   const [clientes, setClientes] = useState<ClienteDTO[]>([]);
   const [operadores, setOperadores] = useState<OperadorItem[]>([]);
@@ -194,14 +198,16 @@ export default function App() {
     setClientes(clis);
 
     if (userRole === 'DONO') {
-      const [desps, comps, titulos, ops, fechs] = await Promise.all([
+      const [desps, forns, comps, titulos, ops, fechs] = await Promise.all([
         safeGet<DespesaDTO[]>('/api/despesas', []),
+        safeGet<FornecedorDTO[]>('/api/fornecedores', []),
         safeGet<CompraDTO[]>('/api/compras', []),
         safeGet<TituloReceberDTO[]>('/api/contas-receber', []),
         safeGet<OperadorItem[]>('/api/operadores', []),
         safeGet<FechamentoCaixaDTO[]>('/api/caixa/fechamentos', []),
       ]);
       setDespesas(desps);
+      setFornecedores(forns);
       setCompras(comps);
       setTitulosReceber(titulos);
       setOperadores(ops);
@@ -271,6 +277,7 @@ export default function App() {
     setAssinatura(null);
     setProdutos([]);
     setDespesas([]);
+    setFornecedores([]);
     setCompras([]);
     setClientes([]);
     setVendas([]);
@@ -768,9 +775,40 @@ export default function App() {
                   />
                 )}
 
+                {role !== 'OPERADOR' && activeTab === 'fornecedores' && (
+                  <FornecedoresView
+                    fornecedores={fornecedores}
+                    role={role}
+                    onSalvarFornecedor={async (dados) => {
+                      const existe = Boolean(dados.id);
+                      const resp = await apiRequest<FornecedorDTO>(
+                        existe ? `/api/fornecedores/${dados.id}` : '/api/fornecedores',
+                        {
+                          method: existe ? 'PUT' : 'POST',
+                          body: dados,
+                        }
+                      );
+                      setFornecedores((prev) =>
+                        existe ? prev.map((f) => (f.id === resp.id ? resp : f)) : [resp, ...prev]
+                      );
+                    }}
+                    onExcluirFornecedor={(fornId, nomeForn) =>
+                      setSafeguardState({
+                        isOpen: true,
+                        recurso: 'FORNECEDOR',
+                        recursoId: fornId,
+                        nomeRecurso: nomeForn,
+                        registrosVinculados: 0,
+                      })
+                    }
+                    onNavigate={setActiveTab}
+                  />
+                )}
+
                 {role !== 'OPERADOR' && activeTab === 'compras' && (
                   <ComprasView
                     compras={compras}
+                    fornecedores={fornecedores}
                     role={role}
                     onSalvarCompra={async (compraSalva) => {
                       try {
@@ -1006,7 +1044,7 @@ export default function App() {
                 )}
 
                 {role !== 'OPERADOR' && activeTab === 'iaInsights' && (
-                  <IaInsightsView onNavigate={setActiveTab} />
+                  <IaInsightsView alertas={alertas} onNavigate={setActiveTab} />
                 )}
               </>
             )}
@@ -1177,6 +1215,8 @@ export default function App() {
               await apiRequest(`/api/despesas/${safeguardState.recursoId}`, { method: 'DELETE' });
             } else if (safeguardState.recurso === 'COMPRA') {
               await apiRequest(`/api/compras/${safeguardState.recursoId}`, { method: 'DELETE' });
+            } else if (safeguardState.recurso === 'FORNECEDOR') {
+              await apiRequest(`/api/fornecedores/${safeguardState.recursoId}`, { method: 'DELETE' });
             }
             await carregarDadosOperacionais(role);
           } catch (err: any) {
@@ -1192,6 +1232,8 @@ export default function App() {
               await apiRequest(`/api/despesas/${safeguardState.recursoId}`, { method: 'DELETE' });
             } else if (safeguardState.recurso === 'COMPRA') {
               await apiRequest(`/api/compras/${safeguardState.recursoId}`, { method: 'DELETE' });
+            } else if (safeguardState.recurso === 'FORNECEDOR') {
+              await apiRequest(`/api/fornecedores/${safeguardState.recursoId}`, { method: 'DELETE' });
             }
             await carregarDadosOperacionais(role);
           } catch (err: any) {

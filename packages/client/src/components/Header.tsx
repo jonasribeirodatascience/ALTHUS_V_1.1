@@ -38,6 +38,10 @@ const PAGE_METADATA: Record<TabId, { title: string; subtitle: string }> = {
     title: 'Produtos & Estoque',
     subtitle: 'Controle de saldo, reposição e giro de mercadorias',
   },
+  fornecedores: {
+    title: 'Compras · Cadastro de Fornecedores',
+    subtitle: 'Cadastro de fornecedores, contatos, prazos de entrega e histórico de compras',
+  },
   compras: {
     title: 'Compras & Fornecedores',
     subtitle: 'Cadastro, edição e controle de compras de mercadoria',
@@ -47,8 +51,8 @@ const PAGE_METADATA: Record<TabId, { title: string; subtitle: string }> = {
     subtitle: 'Importação de XML de NF-e e atualização automática de custos',
   },
   importacao: {
-    title: 'Compras · Importar Histórico',
-    subtitle: 'Importação de planilhas de vendas e movimentação de estoque',
+    title: 'Compras · Importação Inteligente de Planilhas',
+    subtitle: 'Modelos padronizados e importação de Produtos, Vendas e Despesas (.csv / .xlsx)',
   },
   clientes: {
     title: 'Clientes',

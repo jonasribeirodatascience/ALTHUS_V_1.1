@@ -139,6 +139,30 @@ export interface DespesaDTO {
   isDeleted?: boolean;
 }
 
+export interface FornecedorDTO {
+  id: string;
+  empresaId: string;
+  nome: string;
+  razaoSocial?: string;
+  documentoMasked?: string;
+  categoria?: string;
+  contatoNome?: string;
+  telefone?: string;
+  email?: string;
+  endereco?: string;
+  prazoEntregaDias?: number;
+  condicaoPagamento?: string;
+  observacoes?: string;
+  ativo: boolean;
+  totalComprado?: number;
+  quantidadeCompras?: number;
+  version: number;
+  createdAt: string;
+  updatedAt?: string;
+  deletedAt?: string;
+  isDeleted?: boolean;
+}
+
 export interface CompraDTO {
   id: string;
   empresaId: string;
@@ -244,7 +268,7 @@ export interface ClienteDTO {
 // Tipos de Salvaguarda Contra Exclusão Destrutiva (Regra 1)
 // Protocolo de Verificação em 3 Etapas Consecutivas
 // -------------------------------------------------------------
-export type RecursoDestrutivel = 'PRODUTO' | 'DESPESA' | 'CLIENTE' | 'COMPRA' | 'OPERADOR' | 'EMPRESA';
+export type RecursoDestrutivel = 'PRODUTO' | 'DESPESA' | 'CLIENTE' | 'FORNECEDOR' | 'COMPRA' | 'OPERADOR' | 'EMPRESA';
 
 export interface DestructiveActionImpact {
   recurso: RecursoDestrutivel;

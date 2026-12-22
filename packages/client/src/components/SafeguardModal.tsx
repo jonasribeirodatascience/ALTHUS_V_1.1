@@ -17,6 +17,7 @@ const RECURSO_LABEL: Record<RecursoDestrutivel, string> = {
   PRODUTO: 'Produto do Catálogo',
   DESPESA: 'Lançamento de Despesa',
   CLIENTE: 'Cadastro de Cliente',
+  FORNECEDOR: 'Cadastro de Fornecedor',
   COMPRA: 'Compra de Mercadoria',
   OPERADOR: 'Operador de Caixa',
   EMPRESA: 'Unidade Comercial',
