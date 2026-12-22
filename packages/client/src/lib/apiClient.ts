@@ -28,21 +28,36 @@ export class ApiError extends Error {
 }
 
 export function getApiBaseUrl(): string {
+  const isBrowserProd =
+    typeof window !== 'undefined' &&
+    window.location.hostname !== 'localhost' &&
+    window.location.hostname !== '127.0.0.1';
+
   const envUrl = ((import.meta as any).env?.VITE_API_URL as string | undefined)?.trim();
   if (envUrl) {
-    const trimmed = envUrl.replace(/\/+$/, '');
-    const isLocal =
+    const trimmed = envUrl.replace(/\/+$/, '').replace(/\/api$/i, '');
+    const isLocalTarget =
       trimmed.startsWith('http://localhost') || trimmed.startsWith('http://127.0.0.1');
-    if (!isLocal && !trimmed.startsWith('https://')) {
+
+    // Se o app está rodando em domínio público (produção), ignora qualquer VITE_API_URL apontando para localhost
+    if (isBrowserProd && isLocalTarget) {
+      return 'https://api.althus.site';
+    }
+
+    if (!isLocalTarget && !trimmed.startsWith('https://')) {
       throw new Error('Configuração insegura: a comunicação com a API exige protocolo HTTPS.');
     }
     return trimmed;
   }
 
-  // Fallback seguro de produção caso VITE_API_URL não esteja injetada no build
-  if (typeof window !== 'undefined') {
+  if (isBrowserProd) {
     const host = window.location.hostname.toLowerCase();
-    if (host === 'app.althus.site' || host === 'althus.site' || host === 'www.althus.site' || host.endsWith('.vercel.app')) {
+    if (
+      host === 'app.althus.site' ||
+      host === 'althus.site' ||
+      host === 'www.althus.site' ||
+      host.endsWith('.vercel.app')
+    ) {
       return 'https://api.althus.site';
     }
   }
