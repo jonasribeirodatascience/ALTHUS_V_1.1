@@ -529,13 +529,37 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 onOpenAcademy={onNavigate ? () => onNavigate('academy') : undefined}
               />
             </div>
-            <MetricValue value={pontoEquilibrioValor} type="currency" size="md" />
+            {relatorioIndicadores.pontoEquilibrioMensal.disponivel ? (
+              <MetricValue value={pontoEquilibrioValor} type="currency" size="md" />
+            ) : (
+              <div className="space-y-1">
+                <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-bold bg-[#FEF3C7] text-[#B45309]">
+                  {margemContribuicaoPct <= 0 && receitaValor > 0
+                    ? 'Margem de contribuição negativa'
+                    : 'Aguardando dados'}
+                </span>
+              </div>
+            )}
           </div>
-          <div className="mt-2 pt-2 border-t border-[#EDF2F7] text-[11px] text-[#64748B]">
-            {pontoEquilibrioValor > 0
-              ? 'Vendas necessárias p/ empatar'
-              : relatorioIndicadores.pontoEquilibrioMensal.motivoIndisponibilidade ||
-                'Cadastre despesas fixas e vendas'}
+          <div className="mt-2 pt-2 border-t border-[#EDF2F7] flex items-center justify-between gap-2 text-[11px] text-[#64748B]">
+            <span className="leading-snug">
+              {relatorioIndicadores.pontoEquilibrioMensal.disponivel
+                ? 'Vendas necessárias p/ empatar'
+                : relatorioIndicadores.pontoEquilibrioMensal.motivoIndisponibilidade ||
+                  'Cadastre despesas fixas e vendas'}
+            </span>
+            {!relatorioIndicadores.pontoEquilibrioMensal.disponivel &&
+              margemContribuicaoPct <= 0 &&
+              receitaValor > 0 &&
+              onNavigate && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('despesas')}
+                  className="font-bold text-[#0056B3] hover:underline shrink-0"
+                >
+                  Revisar despesas
+                </button>
+              )}
           </div>
         </div>
       </section>

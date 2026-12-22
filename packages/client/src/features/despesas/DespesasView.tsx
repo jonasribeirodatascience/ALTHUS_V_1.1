@@ -54,6 +54,20 @@ export interface DespesasViewProps {
   onNavigate?: (tab: TabId) => void;
 }
 
+const TIPO_SUGERIDO_POR_CATEGORIA: Record<CategoriaDespesa, TipoDespesa> = {
+  ALUGUEL: 'FIXA',
+  PESSOAL: 'FIXA',
+  ENERGIA_AGUA: 'FIXA',
+  MANUTENCAO: 'FIXA',
+  RETIRADA_DONO: 'FIXA',
+  OUTRAS: 'FIXA',
+  TAXAS_CARTAO: 'VARIAVEL',
+  EMBALAGEM: 'VARIAVEL',
+  FRETE: 'VARIAVEL',
+  IMPOSTOS_TAXAS: 'VARIAVEL',
+  MERCADORIA: 'VARIAVEL',
+};
+
 const CATEGORIA_LABEL: Record<CategoriaDespesa, string> = {
   MERCADORIA: 'Mercadoria p/ Revenda',
   PESSOAL: 'Salários e Equipe',
@@ -693,37 +707,49 @@ export const DespesasView: React.FC<DespesasViewProps> = ({
                 )}
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-[#1E293B] mb-1">
-                    Tipo de despesa *
-                  </label>
-                  <select
-                    value={tipo}
-                    onChange={(e) => setTipo(e.target.value as TipoDespesa)}
-                    className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#CBD5E1] text-sm bg-white focus:outline-none focus:border-[#0056B3]"
-                  >
-                    <option value="FIXA">Fixa (todo mês)</option>
-                    <option value="VARIAVEL">Variável (por venda)</option>
-                  </select>
-                </div>
+              <div className="space-y-2">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-[#1E293B] mb-1">
+                      Categoria *
+                    </label>
+                    <select
+                      value={categoria}
+                      onChange={(e) => {
+                        const novaCat = e.target.value as CategoriaDespesa;
+                        setCategoria(novaCat);
+                        if (!editandoId) {
+                          setTipo(TIPO_SUGERIDO_POR_CATEGORIA[novaCat] || 'FIXA');
+                        }
+                      }}
+                      className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#CBD5E1] text-sm bg-white focus:outline-none focus:border-[#0056B3]"
+                    >
+                      {(Object.keys(CATEGORIA_LABEL) as CategoriaDespesa[]).map((cat) => (
+                        <option key={cat} value={cat}>
+                          {CATEGORIA_LABEL[cat]}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
-                <div>
-                  <label className="block text-xs font-bold text-[#1E293B] mb-1">
-                    Categoria *
-                  </label>
-                  <select
-                    value={categoria}
-                    onChange={(e) => setCategoria(e.target.value as CategoriaDespesa)}
-                    className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#CBD5E1] text-sm bg-white focus:outline-none focus:border-[#0056B3]"
-                  >
-                    {(Object.keys(CATEGORIA_LABEL) as CategoriaDespesa[]).map((cat) => (
-                      <option key={cat} value={cat}>
-                        {CATEGORIA_LABEL[cat]}
-                      </option>
-                    ))}
-                  </select>
+                  <div>
+                    <label className="block text-xs font-bold text-[#1E293B] mb-1">
+                      Tipo de despesa *
+                    </label>
+                    <select
+                      value={tipo}
+                      onChange={(e) => setTipo(e.target.value as TipoDespesa)}
+                      className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#CBD5E1] text-sm bg-white focus:outline-none focus:border-[#0056B3]"
+                    >
+                      <option value="FIXA">Fixa (todo mês)</option>
+                      <option value="VARIAVEL">Variável (por venda)</option>
+                    </select>
+                  </div>
                 </div>
+                <p className="text-[11px] text-[#64748B] leading-snug">
+                  <strong>Fixa:</strong> aluguel, salários, luz, internet (independe de vender).{' '}
+                  <strong>Variável:</strong> taxas de cartão, embalagens, frete, comissões (cresce conforme vende).
+                </p>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
