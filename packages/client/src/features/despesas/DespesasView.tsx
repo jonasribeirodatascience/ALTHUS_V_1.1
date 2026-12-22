@@ -33,6 +33,20 @@ function dataLocalYmd(): string {
   ).padStart(2, '0')}`;
 }
 
+function formatarDataBr(ymd?: string): string {
+  if (!ymd || !/^\d{4}-\d{2}-\d{2}/.test(ymd)) return ymd || '—';
+  const [ano, mes, dia] = ymd.substring(0, 10).split('-');
+  return `${dia}/${mes}/${ano}`;
+}
+
+function formatarCompetenciaBr(ymd?: string): string {
+  if (!ymd || !/^\d{4}-\d{2}/.test(ymd)) return '—';
+  const [ano, mes] = ymd.substring(0, 7).split('-');
+  const nomes = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+  const idx = Math.max(0, Math.min(11, Number(mes) - 1));
+  return `${nomes[idx]}/${ano.slice(-2)}`;
+}
+
 export interface DespesasViewProps {
   despesas: DespesaDTO[];
   onSalvarDespesa: (despesa: DespesaDTO) => void;
@@ -72,6 +86,7 @@ export const DespesasView: React.FC<DespesasViewProps> = ({
   const [tipo, setTipo] = useState<TipoDespesa>('FIXA');
   const [categoria, setCategoria] = useState<CategoriaDespesa>('ALUGUEL');
   const [valor, setValor] = useState<number | undefined>(undefined);
+  const [mesCompetencia, setMesCompetencia] = useState(dataLocalYmd().substring(0, 7));
   const [dataVencimento, setDataVencimento] = useState(dataLocalYmd());
   const [status, setStatus] = useState<'PENDENTE' | 'PAGA'>('PENDENTE');
   const [erroDescricao, setErroDescricao] = useState<string | null>(null);
@@ -107,11 +122,35 @@ export const DespesasView: React.FC<DespesasViewProps> = ({
     [ativas]
   );
 
-  // V-07: Evolução mensal de 12 meses (incluindo meses zerados) usando a data local como referência
-  const evolucao12Meses = useMemo(
-    () => calcularEvolucaoDespesas12Meses(ativas, `${dataLocalYmd()}T12:00:00.000Z`).meses,
-    [ativas]
-  );
+  const mesAtualYm = dataLocalYmd().substring(0, 7);
+
+  // V-07: Evolução mensal de 12 meses (incluindo meses zerados e estendendo até o maior mês futuro cadastrado)
+  const { evolucao12Meses, incluiMesesFuturos } = useMemo(() => {
+    let refYm = mesAtualYm;
+    for (const d of ativas) {
+      if (d.categoria === 'MERCADORIA' || d.categoria === 'RETIRADA_DONO') continue;
+      const compYm = (d.dataCompetencia || d.dataVencimento || '').substring(0, 7);
+      if (/^\d{4}-\d{2}$/.test(compYm) && compYm > refYm) {
+        refYm = compYm;
+      }
+    }
+    const res = calcularEvolucaoDespesas12Meses(ativas, `${refYm}-15T12:00:00.000Z`);
+    return {
+      evolucao12Meses: res.meses,
+      incluiMesesFuturos: refYm > mesAtualYm,
+    };
+  }, [ativas, mesAtualYm]);
+
+  const despesasApenasEmMesFuturo = useMemo(() => {
+    if (ativas.length === 0) return false;
+    const temNoMesAtual = ativas.some((d) =>
+      (d.dataCompetencia || d.dataVencimento || '').startsWith(mesAtualYm)
+    );
+    const temEmMesFuturo = ativas.some(
+      (d) => (d.dataCompetencia || d.dataVencimento || '').substring(0, 7) > mesAtualYm
+    );
+    return !temNoMesAtual && temEmMesFuturo;
+  }, [ativas, mesAtualYm]);
 
   const maxMensal = useMemo(() => {
     const maior = Math.max(...evolucao12Meses.map((m) => m.total), 100);
@@ -126,6 +165,7 @@ export const DespesasView: React.FC<DespesasViewProps> = ({
     setTipo('FIXA');
     setCategoria('ALUGUEL');
     setValor(undefined);
+    setMesCompetencia(dataLocalYmd().substring(0, 7));
     setDataVencimento(dataLocalYmd());
     setStatus('PENDENTE');
     setErroDescricao(null);
@@ -141,6 +181,13 @@ export const DespesasView: React.FC<DespesasViewProps> = ({
     setTipo(d.tipo || 'FIXA');
     setCategoria(d.categoria);
     setValor(d.valor);
+    setMesCompetencia(
+      /^\d{4}-\d{2}/.test(d.dataCompetencia || '')
+        ? d.dataCompetencia.substring(0, 7)
+        : /^\d{4}-\d{2}/.test(d.dataVencimento || '')
+        ? d.dataVencimento.substring(0, 7)
+        : dataLocalYmd().substring(0, 7)
+    );
     setDataVencimento(
       /^\d{4}-\d{2}-\d{2}/.test(d.dataVencimento || '')
         ? d.dataVencimento.substring(0, 10)
@@ -168,6 +215,10 @@ export const DespesasView: React.FC<DespesasViewProps> = ({
       return;
     }
 
+    const competenciaIso = /^\d{4}-\d{2}$/.test(mesCompetencia)
+      ? `${mesCompetencia}-01`
+      : dataVencimento;
+
     if (editandoId) {
       const atual = despesas.find((d) => d.id === editandoId);
       const versaoAtual = (atual as any)?.version || 1;
@@ -182,7 +233,7 @@ export const DespesasView: React.FC<DespesasViewProps> = ({
           tipo,
           categoria,
           valor: valNum,
-          dataCompetencia: dataVencimento,
+          dataCompetencia: competenciaIso,
           dataVencimento,
           status,
           dataPagamento: status === 'PAGA' ? dataLocalYmd() : undefined,
@@ -197,7 +248,7 @@ export const DespesasView: React.FC<DespesasViewProps> = ({
         tipo,
         categoria,
         valor: valNum,
-        dataCompetencia: dataVencimento,
+        dataCompetencia: competenciaIso,
         dataVencimento,
         status,
         dataPagamento: status === 'PAGA' ? dataLocalYmd() : undefined,
@@ -236,6 +287,19 @@ export const DespesasView: React.FC<DespesasViewProps> = ({
           <span>Novo</span>
         </button>
       </div>
+
+      {/* Aviso orientativo quando todas as despesas cadastradas estão em competência futura */}
+      {despesasApenasEmMesFuturo && (
+        <div className="p-4 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] flex flex-wrap items-center justify-between gap-3 text-xs text-[#1E3A8A]">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="w-4 h-4 text-[#0056B3] shrink-0 mt-0.5" />
+            <div>
+              <strong>Suas contas cadastradas estão com competência em mês futuro.</strong>{' '}
+              Por isso, o Ponto de Equilíbrio e o Painel Principal deste mês ({formatarCompetenciaBr(mesAtualYm)}) ainda não contabilizam esses valores. Se a despesa pertence a este mês (mesmo vencendo no próximo), clique em <strong>Editar</strong> e selecione <strong>Mês de Competência = {formatarCompetenciaBr(mesAtualYm)}</strong>.
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* V-15: Estado de dado faltante se alguma despesa não tiver tipo */}
       {despesasSemTipo.length > 0 && (
@@ -324,6 +388,7 @@ export const DespesasView: React.FC<DespesasViewProps> = ({
             </h3>
             <p className="text-xs text-[#64748B]">
               Passe o mouse ou toque em cada mês para ver o valor completo. Meses sem lançamentos aparecem com R$ 0,00.
+              {incluiMesesFuturos && ' (Exibindo lançamentos futuros cadastrados.)'}
             </p>
           </div>
 
@@ -487,6 +552,7 @@ export const DespesasView: React.FC<DespesasViewProps> = ({
                   <th className="py-3 px-4">Descrição da Conta</th>
                   <th className="py-3 px-4">Classificação</th>
                   <th className="py-3 px-4">Categoria</th>
+                  <th className="py-3 px-4">Competência</th>
                   <th className="py-3 px-4">Vencimento</th>
                   <th className="py-3 px-4">Situação</th>
                   <th className="py-3 px-4 text-right">Valor</th>
@@ -511,8 +577,11 @@ export const DespesasView: React.FC<DespesasViewProps> = ({
                     <td className="py-3.5 px-4 text-xs text-[#64748B]">
                       {CATEGORIA_LABEL[d.categoria] || d.categoria}
                     </td>
+                    <td className="py-3.5 px-4 text-xs font-semibold text-[#1E293B] tabular-nums">
+                      {formatarCompetenciaBr(d.dataCompetencia || d.dataVencimento)}
+                    </td>
                     <td className="py-3.5 px-4 text-xs text-[#64748B] tabular-nums">
-                      {d.dataVencimento}
+                      {formatarDataBr(d.dataVencimento)}
                     </td>
                     <td className="py-3.5 px-4">
                       <span
@@ -699,18 +768,35 @@ export const DespesasView: React.FC<DespesasViewProps> = ({
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-[#1E293B] mb-1">
-                  Situação do pagamento
-                </label>
-                <select
-                  value={status}
-                  onChange={(e) => setStatus(e.target.value as 'PENDENTE' | 'PAGA')}
-                  className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#CBD5E1] text-sm bg-white focus:outline-none focus:border-[#0056B3]"
-                >
-                  <option value="PENDENTE">A vencer / Pendente</option>
-                  <option value="PAGA">Paga</option>
-                </select>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-[#1E293B] mb-1">
+                    Mês de Competência *
+                  </label>
+                  <input
+                    type="month"
+                    value={mesCompetencia}
+                    onChange={(e) => setMesCompetencia(e.target.value)}
+                    className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#CBD5E1] text-sm bg-white focus:outline-none focus:border-[#0056B3]"
+                  />
+                  <p className="text-[11px] text-[#64748B] mt-1">
+                    Mês em que entra no Painel, DRE e Ponto de Equilíbrio.
+                  </p>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#1E293B] mb-1">
+                    Situação do pagamento
+                  </label>
+                  <select
+                    value={status}
+                    onChange={(e) => setStatus(e.target.value as 'PENDENTE' | 'PAGA')}
+                    className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#CBD5E1] text-sm bg-white focus:outline-none focus:border-[#0056B3]"
+                  >
+                    <option value="PENDENTE">A vencer / Pendente</option>
+                    <option value="PAGA">Paga</option>
+                  </select>
+                </div>
               </div>
 
               <div className="pt-4 flex items-center gap-3">
