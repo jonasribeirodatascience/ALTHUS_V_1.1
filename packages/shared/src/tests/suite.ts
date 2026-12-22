@@ -10,6 +10,7 @@
 import {
   calcularPrecificacao,
   calcularIndicadores,
+  calcularMargemContribuicaoProduto,
   calcularEvolucaoDespesas12Meses,
   calcularDreGerencial,
   calcularMetricasFounder,
@@ -560,6 +561,33 @@ assert(
     esperado: { fixas: 1000, pe: 2500 },
     obtido: { fixas: indDia1.despesasFixas.valor, pe: indDia1.pontoEquilibrioMensal.valor },
   }
+);
+
+// Margem de contribuição unitária por produto (Estoque)
+const mcProdSimples = calcularMargemContribuicaoProduto(100.0, 60.0, 0);
+assert(
+  'MC Produto: Preço R$ 100, Custo R$ 60, DV 0% -> MC R$ 40,00 (40%) SAUDAVEL',
+  mcProdSimples.margemUnitaria === 40.0 &&
+    mcProdSimples.margemPercentual === 40.0 &&
+    mcProdSimples.status === 'SAUDAVEL',
+  { obtido: mcProdSimples }
+);
+
+const mcProdComDv = calcularMargemContribuicaoProduto(100.0, 75.0, 10.0);
+assert(
+  'MC Produto: Preço R$ 100, Custo R$ 75, DV 10% -> MC R$ 15,00 (15%) BAIXA',
+  mcProdComDv.margemUnitaria === 15.0 &&
+    mcProdComDv.margemPercentual === 15.0 &&
+    mcProdComDv.despesaVariavelUnitaria === 10.0 &&
+    mcProdComDv.status === 'BAIXA',
+  { obtido: mcProdComDv }
+);
+
+const mcProdNeg = calcularMargemContribuicaoProduto(50.0, 60.0, 5.0);
+assert(
+  'MC Produto: Preço abaixo do custo gera MC negativa (-R$ 12,50) NEGATIVA',
+  mcProdNeg.margemUnitaria === -12.5 && mcProdNeg.status === 'NEGATIVA',
+  { obtido: mcProdNeg }
 );
 
 // V-13: DRE Gerencial

@@ -644,6 +644,16 @@ export default function App() {
                     produtos={produtos}
                     vendas={vendas}
                     coberturaDias={relatorioIndicadores.coberturaEstoqueDias.valor}
+                    taxaDespesasVariaveisPct={
+                      relatorioIndicadores.faturamento.valor > 0 &&
+                      relatorioIndicadores.despesasVariaveis.valor > 0
+                        ? new Decimal(relatorioIndicadores.despesasVariaveis.valor)
+                            .div(relatorioIndicadores.faturamento.valor)
+                            .mul(100)
+                            .toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
+                            .toNumber()
+                        : 0
+                    }
                     role={role}
                     onReporEstoque={async (pId, qtd) => {
                       try {

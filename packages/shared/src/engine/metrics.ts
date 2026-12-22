@@ -1193,3 +1193,60 @@ export function calcularMetricasFounderSaaS(params: ParametrosMetricasFounder): 
 
 /** Alias retrocompatível para o motor de métricas SaaS do Founder */
 export const calcularMetricasFounder = calcularMetricasFounderSaaS;
+
+export interface MargemContribuicaoProdutoDTO {
+  margemUnitaria: number;
+  margemPercentual: number;
+  despesaVariavelUnitaria: number;
+  despesasVariaveisPercentualAplicado: number;
+  status: 'SAUDAVEL' | 'BAIXA' | 'NEGATIVA';
+}
+
+/**
+ * Calcula a Margem de Contribuição unitária (em R$ e %) de um produto com Decimal.js.
+ * Fórmula:
+ *   DV Unitária = Preço de Venda × (DV% ÷ 100)
+ *   MC Unitária = Preço de Venda − Custo Unitário − DV Unitária
+ *   MC (%)      = (MC Unitária ÷ Preço de Venda) × 100
+ */
+export function calcularMargemContribuicaoProduto(
+  precoVenda: number,
+  custoUnitario: number,
+  despesasVariaveisPercentual = 0
+): MargemContribuicaoProdutoDTO {
+  const precoD = new Decimal(Math.max(0, precoVenda || 0));
+  const custoD = new Decimal(Math.max(0, custoUnitario || 0));
+  const dvPctD = new Decimal(Math.min(100, Math.max(0, despesasVariaveisPercentual || 0)));
+
+  if (precoD.lte(0)) {
+    return {
+      margemUnitaria: round2(new Decimal(0).minus(custoD)),
+      margemPercentual: 0,
+      despesaVariavelUnitaria: 0,
+      despesasVariaveisPercentualAplicado: round2(dvPctD),
+      status: 'NEGATIVA',
+    };
+  }
+
+  const dvUnitD = precoD.mul(dvPctD).div(100);
+  const mcUnitD = precoD.minus(custoD).minus(dvUnitD);
+  const mcPctD = mcUnitD.div(precoD).mul(100);
+
+  const margemUnitaria = round2(mcUnitD);
+  const margemPercentual = round2(mcPctD);
+
+  let status: 'SAUDAVEL' | 'BAIXA' | 'NEGATIVA' = 'SAUDAVEL';
+  if (mcUnitD.lte(0)) {
+    status = 'NEGATIVA';
+  } else if (mcPctD.lt(20)) {
+    status = 'BAIXA';
+  }
+
+  return {
+    margemUnitaria,
+    margemPercentual,
+    despesaVariavelUnitaria: round2(dvUnitD),
+    despesasVariaveisPercentualAplicado: round2(dvPctD),
+    status,
+  };
+}

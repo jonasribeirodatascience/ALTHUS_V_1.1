@@ -27,6 +27,7 @@ import {
   formatBRL,
   formatPercent,
   roundCurrency,
+  calcularMargemContribuicaoProduto,
 } from '@althus/shared';
 import { IndicatorExplainer } from '../../components/IndicatorExplainer';
 import { NumericInput } from '../../components/NumericInput';
@@ -35,6 +36,7 @@ export interface ProdutosViewProps {
   produtos: ProdutoDTO[];
   vendas?: VendaDTO[];
   coberturaDias?: number;
+  taxaDespesasVariaveisPct?: number;
   role: UserRole;
   onRequestSafeguard: (produtoId: string, produtoNome: string) => void;
   onReporEstoque?: (produtoId: string, quantidadeAdicional: number) => void | Promise<void>;
@@ -82,6 +84,7 @@ export const ProdutosView: React.FC<ProdutosViewProps> = ({
   produtos,
   vendas = [],
   coberturaDias = 0,
+  taxaDespesasVariaveisPct = 0,
   role,
   onRequestSafeguard,
   onReporEstoque,
@@ -193,15 +196,22 @@ export const ProdutosView: React.FC<ProdutosViewProps> = ({
     );
   }, [produtosAtivos, produtosSemGiro, filtroStatus, busca]);
 
-  // Prévia em tempo real de lucro unitário e margem bruta no formulário
+  // Prévia em tempo real de Margem de Contribuição unitária no formulário
   const previaMargem = useMemo(() => {
-    const custo = roundCurrency(custoUnitario ?? 0);
     const preco = roundCurrency(precoVenda ?? 0);
     if (preco <= 0) return null;
-    const lucroUnitario = roundCurrency(preco - custo);
-    const margemPct = roundCurrency((lucroUnitario / preco) * 100);
-    return { lucroUnitario, margemPct, abaixoCusto: preco < custo };
-  }, [custoUnitario, precoVenda]);
+    const mc = calcularMargemContribuicaoProduto(
+      preco,
+      roundCurrency(custoUnitario ?? 0),
+      taxaDespesasVariaveisPct
+    );
+    return {
+      lucroUnitario: mc.margemUnitaria,
+      margemPct: mc.margemPercentual,
+      despesaVariavelUnitaria: mc.despesaVariavelUnitaria,
+      abaixoCusto: mc.status === 'NEGATIVA',
+    };
+  }, [custoUnitario, precoVenda, taxaDespesasVariaveisPct]);
 
   const abrirCadastroProduto = () => {
     setProdutoEditando(null);
@@ -591,6 +601,22 @@ export const ProdutosView: React.FC<ProdutosViewProps> = ({
                   <th className="py-3 px-4 text-right">Em estoque</th>
                   {role === 'DONO' && <th className="py-3 px-4 text-right">Custo de compra</th>}
                   <th className="py-3 px-4 text-right">Preço de venda</th>
+                  {role === 'DONO' && (
+                    <th className="py-3 px-4 text-right">
+                      <div className="inline-flex items-center justify-end gap-1">
+                        <span>Margem de Contribuição</span>
+                        <IndicatorExplainer
+                          titulo="Margem de Contribuição por Produto"
+                          significado="Mostra quanto sobra em reais e em percentual de cada unidade vendida para pagar as despesas fixas e gerar lucro."
+                          comoCalculado={
+                            taxaDespesasVariaveisPct > 0
+                              ? `Preço de Venda − Custo de Compra − Despesas Variáveis (${formatPercent(taxaDespesasVariaveisPct, 1)} sobre vendas do mês).`
+                              : 'Preço de Venda − Custo de Compra (sem despesas variáveis proporcionais lançadas neste mês).'
+                          }
+                        />
+                      </div>
+                    </th>
+                  )}
                   <th className="py-3 px-4">Status</th>
                   <th className="py-3 px-4 text-right">Ação</th>
                 </tr>
@@ -598,6 +624,21 @@ export const ProdutosView: React.FC<ProdutosViewProps> = ({
               <tbody className="divide-y divide-[#EDF2F7] text-[13px]">
                 {listaExibida.map((p) => {
                   const isBaixo = p.estoqueAtual <= p.estoqueMinimo;
+                  const mc = calcularMargemContribuicaoProduto(
+                    p.precoVenda,
+                    p.custoUnitario,
+                    taxaDespesasVariaveisPct
+                  );
+                  const mcBadgeClass =
+                    mc.status === 'NEGATIVA'
+                      ? 'bg-[#FEE2E2] text-[#B91C1C]'
+                      : mc.status === 'BAIXA'
+                      ? 'bg-[#FEF3C7] text-[#B45309]'
+                      : 'bg-[#D1FAE5] text-[#047857]';
+                  const mcTooltip =
+                    mc.despesasVariaveisPercentualAplicado > 0
+                      ? `Preço ${formatBRL(p.precoVenda)} − Custo ${formatBRL(p.custoUnitario)} − Var. ${formatBRL(mc.despesaVariavelUnitaria)} (${formatPercent(mc.despesasVariaveisPercentualAplicado, 1)})`
+                      : `Preço ${formatBRL(p.precoVenda)} − Custo ${formatBRL(p.custoUnitario)}`;
                   return (
                     <tr key={p.id} className="hover:bg-[#F8FAFC] transition">
                       <td className="py-3.5 px-4">
@@ -624,6 +665,24 @@ export const ProdutosView: React.FC<ProdutosViewProps> = ({
                       <td className="py-3.5 px-4 text-right font-semibold text-[#1E293B] tabular-nums">
                         {formatBRL(p.precoVenda)}
                       </td>
+                      {role === 'DONO' && (
+                        <td className="py-3.5 px-4 text-right tabular-nums" title={mcTooltip}>
+                          <div className="inline-flex items-center justify-end gap-2">
+                            <span
+                              className={`font-bold text-xs ${
+                                mc.status === 'NEGATIVA' ? 'text-[#B91C1C]' : 'text-[#1E293B]'
+                              }`}
+                            >
+                              {formatBRL(mc.margemUnitaria)}
+                            </span>
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold ${mcBadgeClass}`}
+                            >
+                              {formatPercent(mc.margemPercentual, 1)}
+                            </span>
+                          </div>
+                        </td>
+                      )}
                       <td className="py-3.5 px-4">
                         {isBaixo ? (
                           <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-[#FEE2E2] text-[#B91C1C]">
@@ -920,11 +979,17 @@ export const ProdutosView: React.FC<ProdutosViewProps> = ({
                       <div>
                         <div className="font-bold">
                           {previaMargem.abaixoCusto
-                            ? 'Atenção: preço de venda abaixo do custo!'
-                            : 'Margem bruta estimada por item'}
+                            ? 'Atenção: margem de contribuição negativa!'
+                            : 'Margem de contribuição estimada por item'}
                         </div>
                         <div className="text-[11px] opacity-90">
-                          Lucro bruto unitário: <strong>{formatBRL(previaMargem.lucroUnitario)}</strong>
+                          Sobra unitária: <strong>{formatBRL(previaMargem.lucroUnitario)}</strong>
+                          {taxaDespesasVariaveisPct > 0 && (
+                            <span>
+                              {' '}
+                              (já descontando {formatPercent(taxaDespesasVariaveisPct, 1)} de desp. variáveis)
+                            </span>
+                          )}
                         </div>
                       </div>
                     </div>

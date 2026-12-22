@@ -22,6 +22,7 @@ import {
   ProdutoDTO,
   VendaDTO,
   formatBRL,
+  formatPercent,
   roundCurrency,
   TEXTOS_AJUDA_EMPREENDEDOR,
 } from '@althus/shared';
@@ -71,6 +72,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const pontoEquilibrioValor = roundCurrency(
     relatorioIndicadores.pontoEquilibrioMensal.valor || 0
   );
+  const pctPontoEquilibrioAtingido = roundCurrency(
+    relatorioIndicadores.percentualPontoEquilibrioAtingido?.valor || 0
+  );
+  const faltaPontoEquilibrio = roundCurrency(Math.max(0, pontoEquilibrioValor - receitaValor));
+  const barraPeLarguraPct = Math.min(100, Math.max(0, pctPontoEquilibrioAtingido));
+  const barraPeCor =
+    pctPontoEquilibrioAtingido >= 100
+      ? 'bg-[#10B981]'
+      : pctPontoEquilibrioAtingido >= 60
+      ? 'bg-[#0056B3]'
+      : 'bg-[#F59E0B]';
 
   const margemContribuicaoPct = roundCurrency(
     relatorioIndicadores.margemContribuicaoPercentual?.valor ?? 0
@@ -530,7 +542,42 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               />
             </div>
             {relatorioIndicadores.pontoEquilibrioMensal.disponivel ? (
-              <MetricValue value={pontoEquilibrioValor} type="currency" size="md" />
+              <div className="space-y-2">
+                <MetricValue value={pontoEquilibrioValor} type="currency" size="md" />
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px] font-bold tabular-nums">
+                    <span
+                      className={
+                        pctPontoEquilibrioAtingido >= 100
+                          ? 'text-[#047857]'
+                          : pctPontoEquilibrioAtingido >= 60
+                          ? 'text-[#0056B3]'
+                          : 'text-[#B45309]'
+                      }
+                    >
+                      {formatPercent(pctPontoEquilibrioAtingido, 1)} atingido
+                    </span>
+                    <span className="text-[#64748B] font-semibold">
+                      {pctPontoEquilibrioAtingido >= 100
+                        ? 'Lucro!'
+                        : `Faltam ${formatBRL(faltaPontoEquilibrio)}`}
+                    </span>
+                  </div>
+                  <div
+                    role="progressbar"
+                    aria-label="Evolução do Ponto de Equilíbrio"
+                    aria-valuenow={Math.round(barraPeLarguraPct)}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    className="w-full h-2 rounded-full bg-[#E2E8F0] overflow-hidden"
+                  >
+                    <div
+                      className={`h-full rounded-full transition-all duration-500 ${barraPeCor}`}
+                      style={{ width: `${barraPeLarguraPct}%` }}
+                    />
+                  </div>
+                </div>
+              </div>
             ) : (
               <div className="space-y-1">
                 <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-bold bg-[#FEF3C7] text-[#B45309]">
@@ -544,7 +591,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="mt-2 pt-2 border-t border-[#EDF2F7] flex items-center justify-between gap-2 text-[11px] text-[#64748B]">
             <span className="leading-snug">
               {relatorioIndicadores.pontoEquilibrioMensal.disponivel
-                ? 'Vendas necessárias p/ empatar'
+                ? pctPontoEquilibrioAtingido >= 100
+                  ? 'Custos fixos cobertos neste mês'
+                  : 'Vendas necessárias p/ empatar'
                 : relatorioIndicadores.pontoEquilibrioMensal.motivoIndisponibilidade ||
                   'Cadastre despesas fixas e vendas'}
             </span>
