@@ -24,6 +24,7 @@ import {
   formatPercent,
   parseBRL,
   validarValorReceita,
+  avaliarSenhaForte,
   validarValorDespesa,
   converterCentavosGateway,
   calcularSaldoCaixa,
@@ -588,6 +589,20 @@ assert(
   'MC Produto: Preço abaixo do custo gera MC negativa (-R$ 12,50) NEGATIVA',
   mcProdNeg.margemUnitaria === -12.5 && mcProdNeg.status === 'NEGATIVA',
   { obtido: mcProdNeg }
+);
+
+// Política de Senha Forte (Cadastro / Reset / Operadores)
+assert(
+  'Senha Forte: Rejeita senha curta ou sem caracteres especiais (ex: "abc123")',
+  avaliarSenhaForte('abc123').valida === false && avaliarSenhaForte('Abcdef12').valida === false
+);
+assert(
+  'Senha Forte: Rejeita senha sem maiúscula ou sem número',
+  avaliarSenhaForte('senha@123').valida === false && avaliarSenhaForte('Senha@abc').valida === false
+);
+assert(
+  'Senha Forte: Aprova senha com 8+ chars, maiúscula, minúscula, número e símbolo',
+  avaliarSenhaForte('Althus@2026').valida === true && avaliarSenhaForte('Althus@2026').nivel === 'FORTE'
 );
 
 // V-13: DRE Gerencial

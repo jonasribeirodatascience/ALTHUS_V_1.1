@@ -810,13 +810,32 @@ export default function App() {
                 )}
 
                 {role !== 'OPERADOR' && activeTab === 'devolucoes' && (
-                  <DevolucoesView vendas={vendas} />
+                  <DevolucoesView
+                    vendas={vendas}
+                    onRegistrarDevolucaoApi={async (vendaId, payload) => {
+                      await apiRequest(`/api/vendas/${vendaId}/devolver`, {
+                        method: 'POST',
+                        body: payload,
+                      });
+                      await carregarDadosOperacionais(role);
+                    }}
+                  />
                 )}
 
                 {role !== 'OPERADOR' && activeTab === 'contasReceber' && (
                   <ContasReceberView
                     titulosReceber={titulosReceber}
                     setTitulosReceber={setTitulosReceber}
+                    onBaixarTituloApi={async (tituloId, valorRecebido, formaPagamento) => {
+                      const resp = await apiRequest<{ titulo: TituloReceberDTO }>(
+                        `/api/contas-receber/${tituloId}/baixar`,
+                        {
+                          method: 'POST',
+                          body: { valorRecebido, formaPagamento },
+                        }
+                      );
+                      return resp.titulo;
+                    }}
                   />
                 )}
 
@@ -880,6 +899,33 @@ export default function App() {
                       }}
                       operadores={operadores}
                       onChangeOperadores={setOperadores}
+                      onCriarOperadorApi={async (dados) => {
+                        const criado = await apiRequest<{
+                          id: string;
+                          nome: string;
+                          username: string;
+                          ativo: boolean;
+                        }>('/api/operadores', {
+                          method: 'POST',
+                          body: dados,
+                        });
+                        return {
+                          ...criado,
+                          ultimoAcesso: 'Nunca acessou',
+                          historicoAcessos: [],
+                        };
+                      }}
+                      onAtualizarOperadorApi={async (operadorId, dados) => {
+                        await apiRequest(`/api/operadores/${operadorId}`, {
+                          method: 'PUT',
+                          body: dados,
+                        });
+                      }}
+                      onExcluirOperadorApi={async (operadorId) => {
+                        await apiRequest(`/api/operadores/${operadorId}`, {
+                          method: 'DELETE',
+                        });
+                      }}
                       modoAssistentePrimeiroLogin={primeiroAcessoWizard}
                       onConcluirPrimeiroLogin={async () => {
                         setPrimeiroAcessoWizard(false);

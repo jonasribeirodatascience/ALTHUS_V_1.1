@@ -104,7 +104,7 @@ export const ClientesView: React.FC<ClientesViewProps> = ({
     } else {
       onSalvarCliente({
         id: `c-${Date.now()}`,
-        empresaId: 'demo',
+        empresaId: '',
         nome: nome.trim(),
         telefone: telefone.trim(),
         documento: documento.trim() || undefined,

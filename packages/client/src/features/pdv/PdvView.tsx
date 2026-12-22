@@ -182,7 +182,7 @@ export const PdvView: React.FC<PdvViewProps> = ({
 
     const novo: ClienteDTO = {
       id: `c-pdv-${Date.now()}`,
-      empresaId: 'demo',
+      empresaId: '',
       nome: novoCliNome.trim(),
       telefone: novoCliTelefone.trim(),
       documento: novoCliDocumento.trim() || undefined,

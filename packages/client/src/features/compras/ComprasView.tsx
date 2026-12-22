@@ -109,8 +109,8 @@ export const ComprasView: React.FC<ComprasViewProps> = ({
     } else {
       onSalvarCompra({
         id: `comp-${Date.now()}`,
-        empresaId: 'demo',
-        usuarioId: 'u1',
+        empresaId: '',
+        usuarioId: '',
         fornecedorNome: fornecedorNome.trim(),
         numeroNota: numeroNota.trim() || undefined,
         valorTotal: valNum,

@@ -33,6 +33,8 @@ import {
   Decimal,
   avaliarAcessoAssinatura,
   avaliarAlertas,
+  avaliarSenhaForte,
+  mensagemErroSenhaForte,
   calcularDreGerencial,
   calcularIndicadores,
   calcularMrrMensalizado,
@@ -231,7 +233,13 @@ async function authenticate(request: FastifyRequest, reply: FastifyReply) {
 const registerSchema = z.object({
   nome: z.string().min(2, 'Nome deve ter ao menos 2 caracteres'),
   email: z.string().email('E-mail em formato inválido'),
-  senha: z.string().min(6, 'Senha deve ter no mínimo 6 caracteres'),
+  senha: z
+    .string()
+    .min(8, 'A senha deve ter no mínimo 8 caracteres.')
+    .refine((val) => avaliarSenhaForte(val).valida, {
+      message:
+        'A senha deve ser forte: mínimo 8 caracteres, com letra maiúscula, minúscula, número e caractere especial.',
+    }),
   nomeFantasia: z.string().min(2, 'Nome fantasia obrigatório'),
   documento: z.string().min(11, 'CPF ou CNPJ obrigatório'),
   estado: z.string().length(2, 'UF deve ter exatamente 2 caracteres'),
@@ -543,17 +551,25 @@ server.post(
   }
 );
 
-server.post('/api/auth/reset-password', async (request, reply) => {
-  const { token, novaSenha } = (request.body || {}) as { token?: string; novaSenha?: string };
-  if (!token || !novaSenha || novaSenha.length < 6) {
-    return reply.status(400).send({ error: 'Token e nova senha (mínimo 6 caracteres) são obrigatórios.' });
+server.post(
+  '/api/auth/reset-password',
+  { config: { rateLimit: { max: 10, timeWindow: '15 minutes' } } },
+  async (request, reply) => {
+    const { token, novaSenha } = (request.body || {}) as { token?: string; novaSenha?: string };
+    if (!token || !novaSenha) {
+      return reply.status(400).send({ error: 'Token e nova senha são obrigatórios.' });
+    }
+    const erroSenha = mensagemErroSenhaForte(novaSenha);
+    if (erroSenha) {
+      return reply.status(400).send({ error: erroSenha });
+    }
+    const ok = await UsuariosRepository.consumirTokenResetSenha(token, novaSenha);
+    if (!ok) {
+      return reply.status(400).send({ error: 'Link de redefinição inválido ou expirado.' });
+    }
+    return { sucesso: true, mensagem: 'Senha redefinida com sucesso.' };
   }
-  const ok = await UsuariosRepository.consumirTokenResetSenha(token, novaSenha);
-  if (!ok) {
-    return reply.status(400).send({ error: 'Link de redefinição inválido ou expirado.' });
-  }
-  return { sucesso: true, mensagem: 'Senha redefinida com sucesso.' };
-});
+);
 
 // -------------------------------------------------------------
 // CONFIGURAÇÕES DA EMPRESA E GESTÃO DE OPERADORES
@@ -612,8 +628,12 @@ server.post(
       username?: string;
       senha?: string;
     };
-    if (!nome || !username || !senha || senha.length < 4) {
-      return reply.status(400).send({ error: 'Informe nome, usuário e senha (mínimo 4 caracteres).' });
+    if (!nome || !username || !senha) {
+      return reply.status(400).send({ error: 'Informe nome, usuário e senha do operador.' });
+    }
+    const erroSenhaOp = mensagemErroSenhaForte(senha);
+    if (erroSenhaOp) {
+      return reply.status(400).send({ error: erroSenhaOp });
     }
 
     const assinatura = await AssinaturasRepository.obterPorEmpresa(request.user.empresaId);
@@ -651,15 +671,51 @@ server.put(
       return reply.status(403).send({ error: 'Apenas o Dono pode gerenciar operadores.' });
     }
     const { id } = request.params as { id: string };
+    const body = (request.body || {}) as { nome?: string; ativo?: boolean; novaSenha?: string };
+    if (body.novaSenha !== undefined) {
+      const erroSenha = mensagemErroSenhaForte(body.novaSenha);
+      if (erroSenha) {
+        return reply.status(400).send({ error: erroSenha });
+      }
+    }
     try {
       const atualizado = await UsuariosRepository.atualizarOperador(
         request.user.empresaId,
         id,
-        request.body as any
+        body
       );
       return atualizado;
     } catch (err: any) {
       return reply.status(400).send({ error: err.message });
+    }
+  }
+);
+
+server.delete(
+  '/api/operadores/:id',
+  { preHandler: [authenticate, requireSubscriptionFeature('OPERADORES')] },
+  async (request, reply) => {
+    if (request.user.role !== 'DONO') {
+      return reply.status(403).send({ error: 'Apenas o Dono pode remover operadores.' });
+    }
+    const { id } = request.params as { id: string };
+    try {
+      await UsuariosRepository.softDeleteOperador(request.user.empresaId, id);
+      await AuditoriaRepository.registrar({
+        empresaId: request.user.empresaId,
+        usuarioId: request.user.userId,
+        acao: 'SOFT_DELETE_OPERADOR',
+        tabelaAfetada: 'usuarios',
+        registroId: id,
+        detalhes: 'Operador inativado via Soft Delete com preservação do histórico de vendas.',
+      });
+      return {
+        sucesso: true,
+        operacao: 'SOFT_DELETE',
+        mensagem: 'Operador removido da lista ativa. O histórico de vendas foi mantido.',
+      };
+    } catch (err: any) {
+      return reply.status(400).send({ error: err.message || 'Erro ao remover operador.' });
     }
   }
 );

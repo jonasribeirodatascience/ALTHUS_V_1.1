@@ -22,9 +22,12 @@ import {
   UsuarioDTO,
   cleanDocument,
   isValidDocument,
+  avaliarSenhaForte,
+  mensagemErroSenhaForte,
 } from '@althus/shared';
 import { AlthusLogo } from '../../components/AlthusLogo';
 import { LegalModal } from '../../components/LegalModal';
+import { PasswordStrengthChecklist } from '../../components/PasswordStrengthChecklist';
 import { apiRequest, ApiError } from '../../lib/apiClient';
 
 export interface SessaoAutenticadaPayload {
@@ -192,8 +195,14 @@ export const OnboardingAuthView: React.FC<OnboardingAuthViewProps> = ({ onAutent
       return;
     }
 
-    if (!emailGestor.includes('@') || senhaCadastro.length < 6) {
-      setErroCadastro('Informe um e-mail válido e uma senha com no mínimo 6 caracteres.');
+    if (!emailGestor.includes('@')) {
+      setErroCadastro('Informe um e-mail válido.');
+      return;
+    }
+
+    const erroSenhaForte = mensagemErroSenhaForte(senhaCadastro);
+    if (erroSenhaForte) {
+      setErroCadastro(erroSenhaForte);
       return;
     }
 
@@ -246,7 +255,12 @@ export const OnboardingAuthView: React.FC<OnboardingAuthViewProps> = ({ onAutent
 
   const handleConfirmarResetSenha = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (novaSenhaReset.length < 6 || carregando) return;
+    if (carregando) return;
+    const erroSenha = mensagemErroSenhaForte(novaSenhaReset);
+    if (erroSenha) {
+      setErroLogin(erroSenha);
+      return;
+    }
     setCarregando(true);
     setErroLogin(null);
     try {
@@ -635,21 +649,23 @@ export const OnboardingAuthView: React.FC<OnboardingAuthViewProps> = ({ onAutent
               )}
               <div>
                 <label className="block text-xs font-semibold text-[#1E293B] mb-1.5">
-                  Nova senha (mínimo 6 caracteres)
+                  Nova senha forte *
                 </label>
                 <input
                   type="password"
                   required
-                  minLength={6}
+                  minLength={8}
+                  placeholder="Mínimo 8 caracteres com maiúscula, número e símbolo"
                   value={novaSenhaReset}
                   onChange={(e) => setNovaSenhaReset(e.target.value)}
                   className="w-full px-3.5 py-2.5 min-h-[44px] border border-[#E2E8F0] rounded-lg text-sm"
                 />
+                <PasswordStrengthChecklist senha={novaSenhaReset} />
               </div>
               <button
                 type="submit"
-                disabled={carregando}
-                className="w-full py-2.5 min-h-[44px] bg-[#0056B3] text-white rounded-xl text-xs font-bold"
+                disabled={carregando || !avaliarSenhaForte(novaSenhaReset).valida}
+                className="w-full py-2.5 min-h-[44px] bg-[#0056B3] hover:bg-[#004494] disabled:bg-slate-300 text-white rounded-xl text-xs font-bold transition"
               >
                 Salvar Nova Senha
               </button>
@@ -857,15 +873,15 @@ export const OnboardingAuthView: React.FC<OnboardingAuthViewProps> = ({ onAutent
 
                 <div className="sm:col-span-2">
                   <label htmlFor="cad-senha" className="block text-xs font-semibold text-[#1E293B] mb-1">
-                    Crie uma Senha *
+                    Crie uma Senha Forte *
                   </label>
                   <div className="relative">
                     <input
                       id="cad-senha"
                       type={mostrarSenhaCadastro ? 'text' : 'password'}
                       required
-                      minLength={6}
-                      placeholder="Mínimo 6 caracteres"
+                      minLength={8}
+                      placeholder="Ex.: MinhaLoja@2026"
                       value={senhaCadastro}
                       onChange={(e) => setSenhaCadastro(e.target.value)}
                       className="w-full pl-3.5 pr-11 py-2 min-h-[42px] border border-[#E2E8F0] rounded-lg text-sm"
@@ -878,6 +894,7 @@ export const OnboardingAuthView: React.FC<OnboardingAuthViewProps> = ({ onAutent
                       {mostrarSenhaCadastro ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>
                   </div>
+                  <PasswordStrengthChecklist senha={senhaCadastro} />
                 </div>
               </div>
 
@@ -911,7 +928,7 @@ export const OnboardingAuthView: React.FC<OnboardingAuthViewProps> = ({ onAutent
 
               <button
                 type="submit"
-                disabled={carregando}
+                disabled={carregando || !avaliarSenhaForte(senhaCadastro).valida}
                 className="w-full py-3 min-h-[46px] bg-[#0056B3] hover:bg-[#004494] disabled:bg-slate-300 text-white rounded-xl text-sm font-bold shadow-sm transition flex items-center justify-center gap-2"
               >
                 {carregando && <Loader2 className="w-4 h-4 animate-spin" />}

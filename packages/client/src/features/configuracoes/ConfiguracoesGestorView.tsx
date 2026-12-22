@@ -15,8 +15,9 @@ import {
   Lock,
   Sparkles,
 } from 'lucide-react';
-import { UserRole, AcessoOperadorDTO } from '@althus/shared';
+import { UserRole, AcessoOperadorDTO, mensagemErroSenhaForte } from '@althus/shared';
 import { NumericInput } from '../../components/NumericInput';
+import { PasswordStrengthChecklist } from '../../components/PasswordStrengthChecklist';
 
 export interface OperadorItem {
   id: string;
@@ -51,6 +52,16 @@ export interface ConfiguracoesGestorViewProps {
   onSalvarDadosEmpresa: (novosDados: DadosEmpresaOperacao) => void;
   operadores: OperadorItem[];
   onChangeOperadores: React.Dispatch<React.SetStateAction<OperadorItem[]>>;
+  onCriarOperadorApi?: (dados: {
+    nome: string;
+    username: string;
+    senha: string;
+  }) => Promise<OperadorItem>;
+  onAtualizarOperadorApi?: (
+    operadorId: string,
+    dados: { ativo?: boolean; novaSenha?: string }
+  ) => Promise<void>;
+  onExcluirOperadorApi?: (operadorId: string) => Promise<void>;
   modoAssistentePrimeiroLogin?: boolean;
   onConcluirPrimeiroLogin?: () => void;
 }
@@ -70,6 +81,9 @@ export const ConfiguracoesGestorView: React.FC<ConfiguracoesGestorViewProps> = (
   onSalvarDadosEmpresa,
   operadores,
   onChangeOperadores,
+  onCriarOperadorApi,
+  onAtualizarOperadorApi,
+  onExcluirOperadorApi,
   modoAssistentePrimeiroLogin = false,
   onConcluirPrimeiroLogin,
 }) => {
@@ -88,6 +102,7 @@ export const ConfiguracoesGestorView: React.FC<ConfiguracoesGestorViewProps> = (
   const [novoOpUser, setNovoOpUser] = useState('');
   const [novoOpSenha, setNovoOpSenha] = useState('');
   const [erroOp, setErroOp] = useState<string | null>(null);
+  const [salvandoOp, setSalvandoOp] = useState(false);
 
   // Modal de Confirmação de Exclusão de Operador ("O histórico de vendas será mantido")
   const [operadorParaExcluir, setOperadorParaExcluir] = useState<OperadorItem | null>(null);
@@ -127,11 +142,16 @@ export const ConfiguracoesGestorView: React.FC<ConfiguracoesGestorViewProps> = (
     dispararSucesso('Alterações salvas e confirmadas na tela com sucesso!');
   };
 
-  const handleCriarOperador = (e: React.FormEvent) => {
+  const handleCriarOperador = async (e: React.FormEvent) => {
     e.preventDefault();
     setErroOp(null);
-    if (novoOpNome.trim().length < 2 || novoOpUser.trim().length < 3 || novoOpSenha.length < 6) {
-      setErroOp('Informe o nome, um usuário (mín. 3 letras) e senha (mín. 6 caracteres).');
+    if (novoOpNome.trim().length < 2 || novoOpUser.trim().length < 3) {
+      setErroOp('Informe o nome e um usuário de login (mínimo 3 letras).');
+      return;
+    }
+    const erroSenha = mensagemErroSenhaForte(novoOpSenha);
+    if (erroSenha) {
+      setErroOp(erroSenha);
       return;
     }
     const jaExiste = operadores.some(
@@ -142,80 +162,94 @@ export const ConfiguracoesGestorView: React.FC<ConfiguracoesGestorViewProps> = (
       return;
     }
 
-    const novo: OperadorItem = {
-      id: `op-${Date.now()}`,
-      nome: novoOpNome.trim(),
-      username: novoOpUser.trim().toLowerCase(),
-      ativo: true,
-      ultimoAcesso: 'Nunca acessou',
-      historicoAcessos: [
-        {
-          id: `ac-${Date.now()}`,
-          empresaId: 'demo',
-          usuarioId: `op-${Date.now()}`,
-          evento: 'SENHA_REDEFINIDA',
-          dataHora: new Date().toLocaleString('pt-BR'),
-          detalhe: 'Conta de operador criada pelo gestor',
-        },
-      ],
-    };
+    setSalvandoOp(true);
+    try {
+      if (onCriarOperadorApi) {
+        const criado = await onCriarOperadorApi({
+          nome: novoOpNome.trim(),
+          username: novoOpUser.trim().toLowerCase(),
+          senha: novoOpSenha,
+        });
+        onChangeOperadores((prev) => [criado, ...prev]);
+        dispararSucesso(`Operador "${criado.nome}" (${criado.username}) salvo no banco com sucesso!`);
+      } else {
+        const novo: OperadorItem = {
+          id: `op-${Date.now()}`,
+          nome: novoOpNome.trim(),
+          username: novoOpUser.trim().toLowerCase(),
+          ativo: true,
+          ultimoAcesso: 'Nunca acessou',
+          historicoAcessos: [],
+        };
+        onChangeOperadores((prev) => [novo, ...prev]);
+        dispararSucesso(`Operador "${novo.nome}" (${novo.username}) criado com sucesso!`);
+      }
 
-    onChangeOperadores((prev) => [novo, ...prev]);
-    setNovoOpNome('');
-    setNovoOpUser('');
-    setNovoOpSenha('');
-    setModalNovoOperador(false);
-    dispararSucesso(`Operador "${novo.nome}" (${novo.username}) criado com sucesso!`);
+      setNovoOpNome('');
+      setNovoOpUser('');
+      setNovoOpSenha('');
+      setModalNovoOperador(false);
+    } catch (err: any) {
+      setErroOp(err?.message || 'Não foi possível criar o operador.');
+    } finally {
+      setSalvandoOp(false);
+    }
   };
 
-  const handleAlternarStatusOperador = (opId: string) => {
-    onChangeOperadores((prev) =>
-      prev.map((op) => {
-        if (op.id !== opId) return op;
-        const novoAtivo = !op.ativo;
-        dispararSucesso(
-          `Operador "${op.nome}" ${novoAtivo ? 'reativado' : 'desativado'} com sucesso.`
-        );
-        return { ...op, ativo: novoAtivo };
-      })
-    );
+  const handleAlternarStatusOperador = async (opId: string) => {
+    const alvo = operadores.find((o) => o.id === opId);
+    if (!alvo) return;
+    const novoAtivo = !alvo.ativo;
+    try {
+      if (onAtualizarOperadorApi) {
+        await onAtualizarOperadorApi(opId, { ativo: novoAtivo });
+      }
+      onChangeOperadores((prev) =>
+        prev.map((op) => (op.id === opId ? { ...op, ativo: novoAtivo } : op))
+      );
+      dispararSucesso(
+        `Operador "${alvo.nome}" ${novoAtivo ? 'reativado' : 'desativado'} com sucesso.`
+      );
+    } catch (err: any) {
+      setErroOp(err?.message || 'Não foi possível alterar o status do operador.');
+    }
   };
 
-  const handleRedefinirSenhaTemporaria = (op: OperadorItem) => {
-    const tempCode = `ALT-${Math.floor(100000 + Math.random() * 900000)}`;
-    onChangeOperadores((prev) =>
-      prev.map((item) =>
-        item.id === op.id
-          ? {
-              ...item,
-              senhaTemporaria: tempCode,
-              historicoAcessos: [
-                {
-                  id: `ac-${Date.now()}`,
-                  empresaId: 'demo',
-                  usuarioId: op.id,
-                  evento: 'SENHA_REDEFINIDA',
-                  dataHora: new Date().toLocaleString('pt-BR'),
-                  detalhe: 'Senha temporária gerada pelo gestor',
-                },
-                ...item.historicoAcessos,
-              ],
-            }
-          : item
-      )
-    );
-    setSenhaTempInfo({ nome: op.nome, senha: tempCode });
-    dispararSucesso(`Senha temporária redefinida para "${op.nome}".`);
+  const handleRedefinirSenhaTemporaria = async (op: OperadorItem) => {
+    const num = Math.floor(1000 + Math.random() * 9000);
+    const tempCode = `Alt@${num}a!`;
+    try {
+      if (onAtualizarOperadorApi) {
+        await onAtualizarOperadorApi(op.id, { novaSenha: tempCode });
+      }
+      onChangeOperadores((prev) =>
+        prev.map((item) =>
+          item.id === op.id ? { ...item, senhaTemporaria: tempCode } : item
+        )
+      );
+      setSenhaTempInfo({ nome: op.nome, senha: tempCode });
+      dispararSucesso(`Nova senha temporária salva para "${op.nome}".`);
+    } catch (err: any) {
+      setErroOp(err?.message || 'Não foi possível redefinir a senha temporária.');
+    }
   };
 
-  const handleConfirmarExclusaoOperador = () => {
+  const handleConfirmarExclusaoOperador = async () => {
     if (!operadorParaExcluir) return;
-    const nomeRemovido = operadorParaExcluir.nome;
-    onChangeOperadores((prev) => prev.filter((op) => op.id !== operadorParaExcluir.id));
-    setOperadorParaExcluir(null);
-    dispararSucesso(
-      `Operador "${nomeRemovido}" removido da lista ativa. O histórico de vendas foi mantido.`
-    );
+    const alvo = operadorParaExcluir;
+    try {
+      if (onExcluirOperadorApi) {
+        await onExcluirOperadorApi(alvo.id);
+      }
+      onChangeOperadores((prev) => prev.filter((op) => op.id !== alvo.id));
+      setOperadorParaExcluir(null);
+      dispararSucesso(
+        `Operador "${alvo.nome}" removido da lista ativa. O histórico de vendas foi mantido.`
+      );
+    } catch (err: any) {
+      setErroOp(err?.message || 'Não foi possível remover o operador.');
+      setOperadorParaExcluir(null);
+    }
   };
 
   return (
@@ -779,16 +813,18 @@ export const ConfiguracoesGestorView: React.FC<ConfiguracoesGestorViewProps> = (
 
               <div>
                 <label className="block text-xs font-semibold text-[#1E293B] mb-1">
-                  Senha inicial *
+                  Senha inicial forte *
                 </label>
                 <input
                   type="password"
                   required
-                  placeholder="Mínimo 6 caracteres"
+                  minLength={8}
+                  placeholder="Ex.: Caixa@2026"
                   value={novoOpSenha}
                   onChange={(e) => setNovoOpSenha(e.target.value)}
                   className="w-full px-3.5 py-2 min-h-[42px] border border-[#E2E8F0] rounded-lg text-sm"
                 />
+                <PasswordStrengthChecklist senha={novoOpSenha} />
               </div>
             </div>
 
@@ -807,9 +843,10 @@ export const ConfiguracoesGestorView: React.FC<ConfiguracoesGestorViewProps> = (
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-lg bg-[#0056B3] hover:bg-[#004494] text-white text-xs font-bold"
+                disabled={salvandoOp}
+                className="px-4 py-2 rounded-lg bg-[#0056B3] hover:bg-[#004494] disabled:bg-slate-300 text-white text-xs font-bold"
               >
-                Salvar Operador
+                {salvandoOp ? 'Salvando...' : 'Salvar Operador'}
               </button>
             </div>
           </form>

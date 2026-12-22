@@ -10,4 +10,5 @@ export * from './engine/alerts.js';
 export * from './engine/subscription.js';
 export * from './utils/document.js';
 export * from './utils/financial.js';
+export * from './utils/password.js';
 export * from './content/faq.js';

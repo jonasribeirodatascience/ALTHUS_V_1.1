@@ -383,6 +383,31 @@ export class UsuariosRepository {
   }
 
   /**
+   * Soft Delete de operador preservando 100% do histórico de vendas (Regra 1)
+   */
+  static async softDeleteOperador(empresaId: string, operadorId: string): Promise<boolean> {
+    return withTenantContext(empresaId, async (sql) => {
+      const rows = await sql`
+        UPDATE usuarios
+        SET
+          is_deleted = TRUE,
+          ativo = FALSE,
+          deleted_at = NOW(),
+          updated_at = NOW()
+        WHERE id = ${operadorId}
+          AND empresa_id = ${empresaId}
+          AND role = 'OPERADOR'
+          AND is_deleted = FALSE
+        RETURNING id
+      `;
+      if (rows.length === 0) {
+        throw new Error('Operador não encontrado.');
+      }
+      return true;
+    });
+  }
+
+  /**
    * Cria token criptograficamente seguro (armazena apenas SHA-256 no banco) para verificação de e-mail ou reset de senha
    */
   static async criarTokenAutenticacao(
