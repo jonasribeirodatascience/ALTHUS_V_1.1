@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Building2,
   Sliders,
@@ -16,6 +16,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { UserRole, AcessoOperadorDTO } from '@althus/shared';
+import { NumericInput } from '../../components/NumericInput';
 
 export interface OperadorItem {
   id: string;
@@ -76,6 +77,10 @@ export const ConfiguracoesGestorView: React.FC<ConfiguracoesGestorViewProps> = (
   const [etapaWizard, setEtapaWizard] = useState<1 | 2 | 3>(1);
   const [formEmpresa, setFormEmpresa] = useState<DadosEmpresaOperacao>(dadosEmpresa);
   const [avisoConfirmacao, setAvisoConfirmacao] = useState<string | null>(null);
+
+  useEffect(() => {
+    setFormEmpresa(dadosEmpresa);
+  }, [dadosEmpresa]);
 
   // Modal de Criar Operador
   const [modalNovoOperador, setModalNovoOperador] = useState(false);
@@ -403,7 +408,7 @@ export const ConfiguracoesGestorView: React.FC<ConfiguracoesGestorViewProps> = (
 
             <div>
               <label className="block text-xs font-semibold text-[#1E293B] mb-1">
-                CNPJ da Empresa
+                CPF ou CNPJ da Empresa
               </label>
               <input
                 type="text"
@@ -464,15 +469,14 @@ export const ConfiguracoesGestorView: React.FC<ConfiguracoesGestorViewProps> = (
               <label className="block text-xs font-semibold text-[#1E293B] mb-1">
                 Saldo inicial em caixa (R$)
               </label>
-              <input
-                type="number"
-                min="0"
-                step="10"
+              <NumericInput
+                min={0}
+                placeholder="0,00"
                 value={formEmpresa.saldoInicialCaixa}
-                onChange={(e) =>
+                onChange={(val) =>
                   setFormEmpresa((p) => ({
                     ...p,
-                    saldoInicialCaixa: Math.max(0, parseFloat(e.target.value) || 0),
+                    saldoInicialCaixa: val,
                   }))
                 }
                 className="w-full px-3.5 py-2 min-h-[42px] border border-[#E2E8F0] rounded-lg text-sm font-bold tabular-nums"
@@ -483,18 +487,17 @@ export const ConfiguracoesGestorView: React.FC<ConfiguracoesGestorViewProps> = (
               <label className="block text-xs font-semibold text-[#1E293B] mb-1">
                 Dias de funcionamento no mês (1 a 31)
               </label>
-              <input
-                type="number"
-                min="1"
-                max="31"
+              <NumericInput
+                integer
+                min={1}
+                max={31}
+                fallbackOnBlur={26}
+                placeholder="26"
                 value={formEmpresa.diasFuncionamentoMes}
-                onChange={(e) =>
+                onChange={(val) =>
                   setFormEmpresa((p) => ({
                     ...p,
-                    diasFuncionamentoMes: Math.min(
-                      31,
-                      Math.max(1, parseInt(e.target.value, 10) || 26)
-                    ),
+                    diasFuncionamentoMes: val,
                   }))
                 }
                 className="w-full px-3.5 py-2 min-h-[42px] border border-[#E2E8F0] rounded-lg text-sm font-bold tabular-nums"
@@ -505,19 +508,15 @@ export const ConfiguracoesGestorView: React.FC<ConfiguracoesGestorViewProps> = (
               <label className="block text-xs font-semibold text-[#1E293B] mb-1">
                 Limite de desconto do operador (%)
               </label>
-              <input
-                type="number"
-                min="0"
-                max="100"
-                step="0.5"
+              <NumericInput
+                min={0}
+                max={100}
+                placeholder="0"
                 value={formEmpresa.limiteDescontoOperador}
-                onChange={(e) =>
+                onChange={(val) =>
                   setFormEmpresa((p) => ({
                     ...p,
-                    limiteDescontoOperador: Math.min(
-                      100,
-                      Math.max(0, parseFloat(e.target.value) || 0)
-                    ),
+                    limiteDescontoOperador: val,
                   }))
                 }
                 className="w-full px-3.5 py-2 min-h-[42px] border border-[#E2E8F0] rounded-lg text-sm font-bold tabular-nums"
@@ -528,15 +527,14 @@ export const ConfiguracoesGestorView: React.FC<ConfiguracoesGestorViewProps> = (
               <label className="block text-xs font-semibold text-[#1E293B] mb-1">
                 Retirada mensal do dono / Pró-labore (R$)
               </label>
-              <input
-                type="number"
-                min="0"
-                step="50"
+              <NumericInput
+                min={0}
+                placeholder="0,00"
                 value={formEmpresa.retiradaMensalDono}
-                onChange={(e) =>
+                onChange={(val) =>
                   setFormEmpresa((p) => ({
                     ...p,
-                    retiradaMensalDono: Math.max(0, parseFloat(e.target.value) || 0),
+                    retiradaMensalDono: val,
                   }))
                 }
                 className="w-full px-3.5 py-2 min-h-[42px] border border-[#E2E8F0] rounded-lg text-sm font-bold tabular-nums"
@@ -547,17 +545,15 @@ export const ConfiguracoesGestorView: React.FC<ConfiguracoesGestorViewProps> = (
               <label className="block text-xs font-semibold text-[#1E293B] mb-1">
                 Depreciação mensal estimada (R$ · opcional)
               </label>
-              <input
-                type="number"
-                min="0"
-                step="10"
+              <NumericInput
+                allowEmpty
+                min={0}
                 placeholder="Se vazio, assume R$ 0,00"
-                value={formEmpresa.depreciacaoMensal ?? ''}
-                onChange={(e) =>
+                value={formEmpresa.depreciacaoMensal}
+                onChangeOptional={(val) =>
                   setFormEmpresa((p) => ({
                     ...p,
-                    depreciacaoMensal:
-                      e.target.value === '' ? undefined : Math.max(0, parseFloat(e.target.value) || 0),
+                    depreciacaoMensal: val,
                   }))
                 }
                 className="w-full px-3.5 py-2 min-h-[42px] border border-[#E2E8F0] rounded-lg text-sm tabular-nums"

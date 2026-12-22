@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { NumericInput } from '../../components/NumericInput';
 import {
   Search,
   AlertCircle,
@@ -559,15 +560,12 @@ export const PdvView: React.FC<PdvViewProps> = ({
                 <label htmlFor="pdv-desconto">Desconto</label>
                 <div className="flex items-center gap-1">
                   <span className="text-[#64748B]">R$</span>
-                  <input
+                  <NumericInput
                     id="pdv-desconto"
-                    type="number"
-                    min="0"
-                    step="0.50"
+                    min={0}
+                    placeholder="0,00"
                     value={descontoTotalPdv}
-                    onChange={(e) =>
-                      setDescontoTotalPdv(Math.max(0, parseFloat(e.target.value) || 0))
-                    }
+                    onChange={(val) => setDescontoTotalPdv(val)}
                     className="w-20 px-2 py-1 text-right font-semibold text-[#1E293B] border border-[#E2E8F0] rounded-md focus:outline-none focus:border-[#0056B3] tabular-nums"
                   />
                 </div>

@@ -8,6 +8,7 @@ import {
   TEXTOS_AJUDA_EMPREENDEDOR,
 } from '@althus/shared';
 import { IndicatorExplainer } from '../../components/IndicatorExplainer';
+import { NumericInput } from '../../components/NumericInput';
 import { MissingDataAlert } from '../../components/MissingDataAlert';
 import { TabId } from '../../components/Navigation';
 
@@ -143,12 +144,11 @@ export const DreView: React.FC<DreViewProps> = ({ vendas, despesas, onNavigate }
             <label className="block text-xs font-bold text-[#1E293B] mb-1">
               Depreciação mensal estimada (R$)
             </label>
-            <input
-              type="number"
-              min="0"
-              step="10"
+            <NumericInput
+              min={0}
+              placeholder="0,00"
               value={depreciacaoMensal}
-              onChange={(e) => setDepreciacaoMensal(Math.max(0, Number(e.target.value) || 0))}
+              onChange={(val) => setDepreciacaoMensal(val)}
               className="w-full px-3 py-2 min-h-[40px] rounded-xl border border-[#CBD5E1] text-xs bg-white tabular-nums"
             />
           </div>
@@ -156,12 +156,11 @@ export const DreView: React.FC<DreViewProps> = ({ vendas, despesas, onNavigate }
             <label className="block text-xs font-bold text-[#1E293B] mb-1">
               Juros / Despesas financeiras (R$)
             </label>
-            <input
-              type="number"
-              min="0"
-              step="10"
+            <NumericInput
+              min={0}
+              placeholder="0,00"
               value={jurosMensais}
-              onChange={(e) => setJurosMensais(Math.max(0, Number(e.target.value) || 0))}
+              onChange={(val) => setJurosMensais(val)}
               className="w-full px-3 py-2 min-h-[40px] rounded-xl border border-[#CBD5E1] text-xs bg-white tabular-nums"
             />
           </div>
@@ -169,12 +168,11 @@ export const DreView: React.FC<DreViewProps> = ({ vendas, despesas, onNavigate }
             <label className="block text-xs font-bold text-[#1E293B] mb-1">
               Imposto sobre o lucro (R$)
             </label>
-            <input
-              type="number"
-              min="0"
-              step="10"
+            <NumericInput
+              min={0}
+              placeholder="0,00"
               value={aliquotaImpostoLucro}
-              onChange={(e) => setAliquotaImpostoLucro(Math.max(0, Number(e.target.value) || 0))}
+              onChange={(val) => setAliquotaImpostoLucro(val)}
               className="w-full px-3 py-2 min-h-[40px] rounded-xl border border-[#CBD5E1] text-xs bg-white tabular-nums"
             />
           </div>

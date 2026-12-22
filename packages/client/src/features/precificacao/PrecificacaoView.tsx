@@ -1,4 +1,5 @@
 import React from 'react';
+import { NumericInput } from '../../components/NumericInput';
 import { Calculator } from 'lucide-react';
 import { ParametrosPrecificacao, formatBRL, formatPercent } from '@althus/shared';
 import { IndicatorExplainer } from '../../components/IndicatorExplainer';
@@ -46,15 +47,14 @@ export const PrecificacaoView: React.FC<PrecificacaoViewProps> = ({
             <label className="text-xs font-semibold text-[#1E293B] block mb-1.5">
               Custo de Compra do Produto (R$)
             </label>
-            <input
-              type="number"
-              step="0.10"
-              min="0"
+            <NumericInput
+              min={0}
+              placeholder="0,00"
               value={calcParams.custoUnitario}
-              onChange={(e) =>
+              onChange={(val) =>
                 setCalcParams((prev) => ({
                   ...prev,
-                  custoUnitario: Math.max(0, parseFloat(e.target.value) || 0),
+                  custoUnitario: val,
                 }))
               }
               className="w-full px-3.5 py-2.5 min-h-[44px] border border-[#E2E8F0] rounded-lg text-sm font-semibold text-[#1E293B] focus:outline-none focus:border-[#0056B3]"
@@ -65,15 +65,14 @@ export const PrecificacaoView: React.FC<PrecificacaoViewProps> = ({
             <label className="text-xs font-semibold text-[#1E293B] block mb-1.5">
               Impostos, Taxas de Cartão e Comissões (%)
             </label>
-            <input
-              type="number"
-              step="0.5"
-              min="0"
+            <NumericInput
+              min={0}
+              placeholder="0"
               value={calcParams.despesasVariaveisPercentual}
-              onChange={(e) =>
+              onChange={(val) =>
                 setCalcParams((prev) => ({
                   ...prev,
-                  despesasVariaveisPercentual: Math.max(0, parseFloat(e.target.value) || 0),
+                  despesasVariaveisPercentual: val,
                 }))
               }
               className="w-full px-3.5 py-2.5 min-h-[44px] border border-[#E2E8F0] rounded-lg text-sm font-semibold text-[#1E293B] focus:outline-none focus:border-[#0056B3]"
@@ -84,15 +83,14 @@ export const PrecificacaoView: React.FC<PrecificacaoViewProps> = ({
             <label className="text-xs font-semibold text-[#1E293B] block mb-1.5">
               Participação nos Custos Fixos da Loja (%)
             </label>
-            <input
-              type="number"
-              step="0.5"
-              min="0"
+            <NumericInput
+              min={0}
+              placeholder="0"
               value={calcParams.despesasFixasPercentual}
-              onChange={(e) =>
+              onChange={(val) =>
                 setCalcParams((prev) => ({
                   ...prev,
-                  despesasFixasPercentual: Math.max(0, parseFloat(e.target.value) || 0),
+                  despesasFixasPercentual: val,
                 }))
               }
               className="w-full px-3.5 py-2.5 min-h-[44px] border border-[#E2E8F0] rounded-lg text-sm font-semibold text-[#1E293B] focus:outline-none focus:border-[#0056B3]"
@@ -103,15 +101,14 @@ export const PrecificacaoView: React.FC<PrecificacaoViewProps> = ({
             <label className="text-xs font-semibold text-[#1E293B] block mb-1.5">
               Margem de Lucro Líquido Desejada (%)
             </label>
-            <input
-              type="number"
-              step="0.5"
-              min="0"
+            <NumericInput
+              min={0}
+              placeholder="0"
               value={calcParams.margemLucroDesejadaPercentual}
-              onChange={(e) =>
+              onChange={(val) =>
                 setCalcParams((prev) => ({
                   ...prev,
-                  margemLucroDesejadaPercentual: Math.max(0, parseFloat(e.target.value) || 0),
+                  margemLucroDesejadaPercentual: val,
                 }))
               }
               className="w-full px-3.5 py-2.5 min-h-[44px] border border-[#E2E8F0] rounded-lg text-sm font-semibold text-[#1E293B] focus:outline-none focus:border-[#0056B3]"

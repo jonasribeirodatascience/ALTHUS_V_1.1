@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Receipt } from 'lucide-react';
 import { FechamentoCaixaDTO, UserRole, formatBRL } from '@althus/shared';
 import { IndicatorExplainer } from '../../components/IndicatorExplainer';
+import { NumericInput } from '../../components/NumericInput';
 
 export interface CaixaViewProps {
   role: UserRole;
@@ -79,10 +80,11 @@ export const CaixaView: React.FC<CaixaViewProps> = ({
             <label className="text-xs font-semibold text-[#1E293B] block mb-1.5">
               Fundo de Troco na Abertura (R$)
             </label>
-            <input
-              type="number"
+            <NumericInput
+              min={0}
+              placeholder="0,00"
               value={fundoTroco}
-              onChange={(e) => setFundoTroco(Math.max(0, parseFloat(e.target.value) || 0))}
+              onChange={(val) => setFundoTroco(val)}
               className="w-full px-3.5 py-2.5 min-h-[44px] border border-[#E2E8F0] rounded-lg text-sm font-bold text-[#1E293B] focus:outline-none focus:border-[#0056B3]"
             />
           </div>
