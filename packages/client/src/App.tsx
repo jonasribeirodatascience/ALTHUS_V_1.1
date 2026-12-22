@@ -654,7 +654,10 @@ export default function App() {
                         });
                         await carregarDadosOperacionais(role);
                       } catch (err: any) {
-                        setAvisoGlobal(err instanceof ApiError ? err.message : 'Erro ao repor estoque.');
+                        const msg =
+                          err instanceof ApiError ? err.message : 'Erro ao repor estoque.';
+                        setAvisoGlobal(msg);
+                        throw new Error(msg);
                       }
                     }}
                     onNovoProduto={async (novo) => {
@@ -665,7 +668,10 @@ export default function App() {
                         });
                         setProdutos((prev) => [criado, ...prev]);
                       } catch (err: any) {
-                        setAvisoGlobal(err instanceof ApiError ? err.message : 'Erro ao cadastrar produto.');
+                        const msg =
+                          err instanceof ApiError ? err.message : 'Erro ao cadastrar produto.';
+                        setAvisoGlobal(msg);
+                        throw new Error(msg);
                       }
                     }}
                     onRequestSafeguard={(pId, pNome) =>
