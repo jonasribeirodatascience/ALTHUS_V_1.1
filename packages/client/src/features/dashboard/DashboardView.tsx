@@ -359,7 +359,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   });
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {/* Barra superior: Período */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -370,31 +370,31 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
         <div className="flex items-center gap-2">
           <span className="text-xs font-medium text-[#64748B]">Período:</span>
-          <div className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] bg-white border border-[#E2E8F0] rounded-lg text-xs font-semibold text-[#1E293B] shadow-card capitalize">
-            <Calendar className="w-4 h-4 text-[#64748B]" strokeWidth={1.8} />
+          <div className="inline-flex items-center gap-2 px-3 py-1.5 min-h-[36px] bg-white border border-[#E2E8F0] rounded-xl text-xs font-semibold text-[#1E293B] shadow-card capitalize">
+            <Calendar className="w-3.5 h-3.5 text-[#64748B]" strokeWidth={1.8} />
             <span>{mesAtualLabel}</span>
           </div>
         </div>
       </div>
 
-      {/* 1. FILA DE 5 KPIs PRINCIPAIS */}
+      {/* 1. FILA DE 5 KPIs PRINCIPAIS (Proporção horizontal compacta e título 100% legível) */}
       <section
         aria-label="Indicadores principais do mês"
-        className="althus-card-grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5"
+        className="althus-card-grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5"
       >
         {/* KPI 1: RECEITA (VENDAS) */}
-        <div className="althus-card p-5 flex flex-col justify-between min-w-0">
+        <div className="althus-card px-4 py-3.5 flex flex-col justify-between min-w-0">
           <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
                 <div
                   aria-hidden="true"
-                  className="w-9 h-9 rounded-full bg-[#047857] text-white flex items-center justify-center shrink-0"
+                  className="w-8 h-8 rounded-xl bg-[#D1FAE5] text-[#047857] flex items-center justify-center shrink-0"
                 >
-                  <DollarSign className="w-4 h-4" strokeWidth={2} />
+                  <DollarSign className="w-4 h-4" strokeWidth={2.1} />
                 </div>
-                <span className="text-[11px] font-bold uppercase tracking-wider text-[#64748B] truncate">
-                  RECEITA (VENDAS)
+                <span className="text-[11px] font-bold uppercase tracking-wide text-[#475569] leading-tight">
+                  Receita (Vendas)
                 </span>
               </div>
               <IndicatorExplainer
@@ -407,28 +407,26 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
             <MetricValue value={receitaValor} type="currency" size="md" />
           </div>
-          <div className="mt-3 pt-2 border-t border-[#EDF2F7] flex items-center justify-between text-xs text-[#64748B]">
-            <span>
-              {vendasConfirmadas.length > 0
-                ? `${vendasConfirmadas.length} venda(s) confirmada(s)`
-                : 'Sem vendas no período'}
-            </span>
+          <div className="mt-2 pt-2 border-t border-[#EDF2F7] text-[11px] text-[#64748B]">
+            {vendasConfirmadas.length > 0
+              ? `${vendasConfirmadas.length} venda(s) confirmada(s)`
+              : 'Sem vendas no período'}
           </div>
         </div>
 
         {/* KPI 2: LUCRO LÍQUIDO (GERENCIAL) */}
-        <div className="althus-card p-5 flex flex-col justify-between min-w-0">
+        <div className="althus-card px-4 py-3.5 flex flex-col justify-between min-w-0">
           <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
                 <div
                   aria-hidden="true"
-                  className="w-9 h-9 rounded-full bg-[#6D28D9] text-white flex items-center justify-center shrink-0"
+                  className="w-8 h-8 rounded-xl bg-[#EDE9FE] text-[#6D28D9] flex items-center justify-center shrink-0"
                 >
-                  <TrendingUp className="w-4 h-4" strokeWidth={2} />
+                  <TrendingUp className="w-4 h-4" strokeWidth={2.1} />
                 </div>
-                <span className="text-[11px] font-bold uppercase tracking-wider text-[#64748B] truncate">
-                  LUCRO LÍQUIDO (GERENCIAL)
+                <span className="text-[11px] font-bold uppercase tracking-wide text-[#475569] leading-tight">
+                  Lucro Líquido Gerencial
                 </span>
               </div>
               <IndicatorExplainer
@@ -442,24 +440,24 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
             <MetricValue value={lucroValor} type="currency" size="md" />
           </div>
-          <div className="mt-3 pt-2 border-t border-[#EDF2F7] flex items-center justify-between text-xs text-[#64748B]">
-            <span>Receita − CMV − Despesas</span>
+          <div className="mt-2 pt-2 border-t border-[#EDF2F7] text-[11px] text-[#64748B]">
+            Receita − CMV − Despesas
           </div>
         </div>
 
         {/* KPI 3: FLUXO DE CAIXA */}
-        <div className="althus-card p-5 flex flex-col justify-between min-w-0">
+        <div className="althus-card px-4 py-3.5 flex flex-col justify-between min-w-0">
           <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
                 <div
                   aria-hidden="true"
-                  className="w-9 h-9 rounded-full bg-[#0056B3] text-white flex items-center justify-center shrink-0"
+                  className="w-8 h-8 rounded-xl bg-[#DBEAFE] text-[#0056B3] flex items-center justify-center shrink-0"
                 >
-                  <Wallet className="w-4 h-4" strokeWidth={2} />
+                  <Wallet className="w-4 h-4" strokeWidth={2.1} />
                 </div>
-                <span className="text-[11px] font-bold uppercase tracking-wider text-[#64748B] truncate">
-                  FLUXO DE CAIXA
+                <span className="text-[11px] font-bold uppercase tracking-wide text-[#475569] leading-tight">
+                  Fluxo de Caixa
                 </span>
               </div>
               <IndicatorExplainer
@@ -472,24 +470,24 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
             <MetricValue value={fluxoCaixaValor} type="currency" size="md" />
           </div>
-          <div className="mt-3 pt-2 border-t border-[#EDF2F7] flex items-center justify-between text-xs text-[#64748B]">
-            <span>Saldo disponível atual</span>
+          <div className="mt-2 pt-2 border-t border-[#EDF2F7] text-[11px] text-[#64748B]">
+            Saldo disponível atual
           </div>
         </div>
 
         {/* KPI 4: TICKET MÉDIO */}
-        <div className="althus-card p-5 flex flex-col justify-between min-w-0">
+        <div className="althus-card px-4 py-3.5 flex flex-col justify-between min-w-0">
           <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
                 <div
                   aria-hidden="true"
-                  className="w-9 h-9 rounded-full bg-[#B45309] text-white flex items-center justify-center shrink-0"
+                  className="w-8 h-8 rounded-xl bg-[#FEF3C7] text-[#B45309] flex items-center justify-center shrink-0"
                 >
-                  <Users className="w-4 h-4" strokeWidth={2} />
+                  <Users className="w-4 h-4" strokeWidth={2.1} />
                 </div>
-                <span className="text-[11px] font-bold uppercase tracking-wider text-[#64748B] truncate">
-                  TICKET MÉDIO
+                <span className="text-[11px] font-bold uppercase tracking-wide text-[#475569] leading-tight">
+                  Ticket Médio
                 </span>
               </div>
               <IndicatorExplainer
@@ -502,24 +500,24 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
             <MetricValue value={ticketMedioValor} type="currency" size="md" />
           </div>
-          <div className="mt-3 pt-2 border-t border-[#EDF2F7] flex items-center justify-between text-xs text-[#64748B]">
-            <span>Média por atendimento</span>
+          <div className="mt-2 pt-2 border-t border-[#EDF2F7] text-[11px] text-[#64748B]">
+            Média por atendimento
           </div>
         </div>
 
         {/* KPI 5: PONTO DE EQUILÍBRIO */}
-        <div className="althus-card p-5 flex flex-col justify-between min-w-0">
+        <div className="althus-card px-4 py-3.5 flex flex-col justify-between min-w-0">
           <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
                 <div
                   aria-hidden="true"
-                  className="w-9 h-9 rounded-full bg-[#0E7490] text-white flex items-center justify-center shrink-0"
+                  className="w-8 h-8 rounded-xl bg-[#CFFAFE] text-[#0E7490] flex items-center justify-center shrink-0"
                 >
-                  <Scale className="w-4 h-4" strokeWidth={2} />
+                  <Scale className="w-4 h-4" strokeWidth={2.1} />
                 </div>
-                <span className="text-[11px] font-bold uppercase tracking-wider text-[#64748B] truncate">
-                  PONTO DE EQUILÍBRIO
+                <span className="text-[11px] font-bold uppercase tracking-wide text-[#475569] leading-tight">
+                  Ponto de Equilíbrio
                 </span>
               </div>
               <IndicatorExplainer
@@ -533,27 +531,25 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
             <MetricValue value={pontoEquilibrioValor} type="currency" size="md" />
           </div>
-          <div className="mt-3 pt-2 border-t border-[#EDF2F7] flex items-center justify-between text-xs text-[#64748B]">
-            <span>
-              {pontoEquilibrioValor > 0
-                ? 'Vendas necessárias p/ empatar'
-                : 'Cadastre despesas fixas e vendas'}
-            </span>
+          <div className="mt-2 pt-2 border-t border-[#EDF2F7] text-[11px] text-[#64748B]">
+            {pontoEquilibrioValor > 0
+              ? 'Vendas necessárias p/ empatar'
+              : 'Cadastre despesas fixas e vendas'}
           </div>
         </div>
       </section>
 
-      {/* 4 Cartões de Indicadores Gerenciais */}
+      {/* 4 Cartões de Indicadores Gerenciais (Compactos e horizontais) */}
       <section
         aria-label="Indicadores gerenciais de rentabilidade e liquidez"
         className="althus-card-grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4"
       >
         {/* 1. Margem de Contribuição */}
-        <div className="althus-card p-5 flex flex-col justify-between min-w-0">
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold uppercase tracking-wider text-[#1E293B]">
-                Margem de contribuição
+        <div className="althus-card px-4 py-3.5 flex flex-col justify-between min-w-0">
+          <div className="space-y-1.5">
+            <div className="flex items-start justify-between gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-wide text-[#475569] leading-tight">
+                Margem de Contribuição
               </span>
               <IndicatorExplainer
                 titulo={TEXTOS_AJUDA_EMPREENDEDOR.MARGEM_CONTRIBUICAO.titulo}
@@ -569,17 +565,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <MetricValue value={margemContribuicaoPct} type="percent" size="sm" />
             </div>
           </div>
-          <div className="mt-3 pt-2 border-t border-[#EDF2F7] flex items-center justify-between text-xs text-[#64748B]">
-            <span>Sobra p/ pagar despesas fixas</span>
+          <div className="mt-2 pt-2 border-t border-[#EDF2F7] text-[11px] text-[#64748B]">
+            Sobra p/ pagar despesas fixas
           </div>
         </div>
 
         {/* 2. Capital de Giro */}
-        <div className="althus-card p-5 flex flex-col justify-between min-w-0">
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold uppercase tracking-wider text-[#1E293B]">
-                Capital de giro
+        <div className="althus-card px-4 py-3.5 flex flex-col justify-between min-w-0">
+          <div className="space-y-1.5">
+            <div className="flex items-start justify-between gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-wide text-[#475569] leading-tight">
+                Capital de Giro
               </span>
               <IndicatorExplainer
                 titulo={TEXTOS_AJUDA_EMPREENDEDOR.CAPITAL_DE_GIRO.titulo}
@@ -591,30 +587,31 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               />
             </div>
             <MetricValue value={capitalDeGiroValor} type="currency" size="md" />
-            {capitalDeGiroObj?.estado === 'INCOMPLETO' && (
-              <MissingDataAlert
-                indicador="Capital de giro"
-                itensFaltantes={['Saldo de caixa ou estoque a custo']}
-                rotuloBotao="Configurar agora"
-                onCorrigirAgora={onNavigate ? () => onNavigate('configuracoes') : undefined}
-              />
-            )}
           </div>
-          <div className="mt-3 pt-2 border-t border-[#EDF2F7] flex items-center justify-between text-xs text-[#64748B]">
+          <div className="mt-2 pt-2 border-t border-[#EDF2F7] flex items-center justify-between gap-2 text-[11px] text-[#64748B]">
             <span>Caixa + Receber + Estoque − Pagar</span>
+            {capitalDeGiroObj?.estado === 'INCOMPLETO' && onNavigate && (
+              <button
+                type="button"
+                onClick={() => onNavigate('configuracoes')}
+                className="font-bold text-[#B45309] hover:underline shrink-0"
+              >
+                Completar
+              </button>
+            )}
           </div>
         </div>
 
         {/* 3. Lucro Líquido (gerencial) */}
-        <div className="althus-card p-5 flex flex-col justify-between min-w-0">
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                <span className="text-xs font-bold uppercase tracking-wider text-[#1E293B]">
-                  Lucro líquido
+        <div className="althus-card px-4 py-3.5 flex flex-col justify-between min-w-0">
+          <div className="space-y-1.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-bold uppercase tracking-wide text-[#475569] leading-tight">
+                  Lucro Líquido
                 </span>
-                <span className="px-1.5 py-0.5 rounded bg-[#EFF6FF] text-[#0056B3] text-[10px] font-bold">
-                  (gerencial)
+                <span className="px-1.5 py-0.5 rounded-md bg-[#EFF6FF] text-[#0056B3] text-[10px] font-bold">
+                  gerencial
                 </span>
               </div>
               <IndicatorExplainer
@@ -637,21 +634,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               />
             )}
           </div>
-          <div className="mt-3 pt-2 border-t border-[#EDF2F7] flex items-center justify-between text-xs text-[#64748B]">
-            <span>Resultado final gerencial</span>
+          <div className="mt-2 pt-2 border-t border-[#EDF2F7] text-[11px] text-[#64748B]">
+            Resultado final gerencial
           </div>
         </div>
 
         {/* 4. EBITDA (gerencial) */}
-        <div className="althus-card p-5 flex flex-col justify-between min-w-0">
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                <span className="text-xs font-bold uppercase tracking-wider text-[#1E293B]">
+        <div className="althus-card px-4 py-3.5 flex flex-col justify-between min-w-0">
+          <div className="space-y-1.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-bold uppercase tracking-wide text-[#475569] leading-tight">
                   EBITDA
                 </span>
-                <span className="px-1.5 py-0.5 rounded bg-[#EFF6FF] text-[#0056B3] text-[10px] font-bold">
-                  (gerencial)
+                <span className="px-1.5 py-0.5 rounded-md bg-[#EFF6FF] text-[#0056B3] text-[10px] font-bold">
+                  gerencial
                 </span>
               </div>
               <IndicatorExplainer
@@ -665,14 +662,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
             <MetricValue value={ebitdaValor} type="currency" size="md" />
           </div>
-          <div className="mt-3 pt-2 border-t border-[#EDF2F7] flex items-center justify-between text-xs text-[#64748B]">
-            <span>Geração operacional de caixa</span>
+          <div className="mt-2 pt-2 border-t border-[#EDF2F7] flex items-center justify-between text-[11px] text-[#64748B]">
+            <span>Geração operacional</span>
             <button
               type="button"
               onClick={() => onNavigate && onNavigate('dre')}
               className="font-bold text-[#0056B3] hover:underline"
             >
-              Ver DRE completa
+              Ver DRE
             </button>
           </div>
         </div>
@@ -681,11 +678,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       {/* 2. LINHA DE ANÁLISE (SAÚDE DA EMPRESA, ALERTAS IMPORTANTES, EVOLUÇÃO DA RECEITA) */}
       <section className="althus-card-grid grid-cols-1 lg:grid-cols-3">
         {/* COLUNA 1: SAÚDE DA EMPRESA + DESEMPENHO DO ESTOQUE */}
-        <div className="space-y-4">
-          <div className="althus-card p-5 flex flex-col justify-between">
-            <div className="flex items-center justify-between mb-4">
+        <div className="space-y-3.5">
+          <div className="althus-card p-4 flex flex-col justify-between">
+            <div className="flex items-center justify-between mb-3">
               <div className="flex items-center gap-1.5">
-                <h2 className="text-[15px] font-bold uppercase tracking-wide text-[#1E293B]">
+                <h2 className="text-[13px] font-bold uppercase tracking-wide text-[#1E293B]">
                   SAÚDE DA EMPRESA
                 </h2>
                 <IndicatorExplainer
@@ -695,7 +692,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   dadosUsados="Vendas, despesas, caixa e estoque ativo."
                 />
               </div>
-              <span className={`px-2.5 py-1 rounded-md text-xs font-semibold ${saudeStatus.badgeClass}`}>
+              <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${saudeStatus.badgeClass}`}>
                 {saudeStatus.label}
               </span>
             </div>
@@ -707,9 +704,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   ? `Saúde da empresa em ${saudeNota} de 100 pontos, classificada como ${saudeStatus.label}`
                   : 'Sem dados suficientes para calcular a saúde da empresa'
               }
-              className="flex flex-col items-center justify-center py-3"
+              className="flex flex-col items-center justify-center py-2"
             >
-              <div className="relative w-36 h-36 flex items-center justify-center">
+              <div className="relative w-28 h-28 flex items-center justify-center">
                 <svg className="w-full h-full -rotate-90" viewBox="0 0 140 140">
                   <circle
                     cx="70"
@@ -732,11 +729,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   />
                 </svg>
                 <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-                  <Heart className={`w-5 h-5 ${saudeStatus.iconColor} mb-0.5`} strokeWidth={2} />
-                  <span className="text-3xl font-extrabold text-[#1E293B] leading-none tabular-nums">
+                  <Heart className={`w-4 h-4 ${saudeStatus.iconColor} mb-0.5`} strokeWidth={2} />
+                  <span className="text-2xl font-extrabold text-[#1E293B] leading-none tabular-nums">
                     {possuiDadosParaSaude ? saudeNota : '—'}
                   </span>
-                  <span className="text-xs text-[#64748B] mt-1">
+                  <span className="text-[11px] text-[#64748B] mt-0.5">
                     {possuiDadosParaSaude ? 'de 100' : 'aguardando'}
                   </span>
                 </div>
@@ -768,10 +765,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
           </div>
 
-          <div className="althus-card p-5 space-y-3.5">
+          <div className="althus-card p-4 space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-1.5">
-                <h2 className="text-[15px] font-bold uppercase tracking-wide text-[#1E293B]">
+                <h2 className="text-[13px] font-bold uppercase tracking-wide text-[#1E293B]">
                   DESEMPENHO DO ESTOQUE
                 </h2>
                 <IndicatorExplainer
@@ -832,11 +829,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
 
         {/* COLUNA 2: ALERTAS IMPORTANTES (100% REAIS) */}
-        <div className="althus-card p-5 flex flex-col justify-between">
-          <div className="space-y-3.5">
+        <div className="althus-card p-4 flex flex-col justify-between">
+          <div className="space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-1.5">
-                <h2 className="text-[15px] font-bold uppercase tracking-wide text-[#1E293B]">
+                <h2 className="text-[13px] font-bold uppercase tracking-wide text-[#1E293B]">
                   ALERTAS IMPORTANTES
                 </h2>
                 <IndicatorExplainer
@@ -929,11 +926,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
 
         {/* COLUNA 3: EVOLUÇÃO DA RECEITA (100% REAL) */}
-        <div className="althus-card p-5 flex flex-col justify-between">
+        <div className="althus-card p-4 flex flex-col justify-between">
           <div>
-            <div className="flex items-center justify-between mb-3">
+            <div className="flex items-center justify-between mb-2">
               <div className="flex items-center gap-1.5">
-                <h2 className="text-[15px] font-bold uppercase tracking-wide text-[#1E293B]">
+                <h2 className="text-[13px] font-bold uppercase tracking-wide text-[#1E293B]">
                   EVOLUÇÃO DA RECEITA
                 </h2>
                 <IndicatorExplainer
@@ -1097,11 +1094,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         )}
 
         {/* Card: PRODUTOS EM DESTAQUE (100% REAL) */}
-        <div className="althus-card p-5 flex flex-col justify-between">
-          <div className="space-y-4">
+        <div className="althus-card p-4 flex flex-col justify-between">
+          <div className="space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-1.5">
-                <h2 className="text-[15px] font-bold uppercase tracking-wide text-[#1E293B]">
+                <h2 className="text-[13px] font-bold uppercase tracking-wide text-[#1E293B]">
                   PRODUTOS EM DESTAQUE
                 </h2>
                 <IndicatorExplainer
@@ -1201,12 +1198,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
 
         {/* Card: ATIVIDADES RECENTES (100% REAL) */}
-        <div className="althus-card p-5 flex flex-col justify-between">
-          <div className="space-y-4">
+        <div className="althus-card p-4 flex flex-col justify-between">
+          <div className="space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-1.5">
                 <Activity className="w-4 h-4 text-[#0056B3]" />
-                <h2 className="text-[15px] font-bold uppercase tracking-wide text-[#1E293B]">
+                <h2 className="text-[13px] font-bold uppercase tracking-wide text-[#1E293B]">
                   ATIVIDADES RECENTES
                 </h2>
               </div>

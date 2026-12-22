@@ -316,96 +316,108 @@ export const ProdutosView: React.FC<ProdutosViewProps> = ({
         </div>
       )}
 
-      {/* 1. FAIXA DE 4 KPIs DE ESTOQUE */}
+      {/* 1. FAIXA DE 4 KPIs DE ESTOQUE (Compactos, retangulares e títulos 100% legíveis) */}
       <section
         aria-label="Resumo do estoque"
-        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"
+        className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5"
       >
         {/* KPI 1: ESTOQUE TOTAL */}
-        <div className="althus-card p-5 flex items-center gap-4">
-          <div className="w-12 h-12 rounded-full bg-[#0056B3] text-white flex items-center justify-center shrink-0">
-            <Package className="w-5 h-5" strokeWidth={1.8} />
-          </div>
-          <div>
-            <div className="flex items-center gap-1">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-[#64748B]">
-                ESTOQUE TOTAL
+        <div className="althus-card px-4 py-3.5 flex flex-col justify-between gap-2 min-w-0">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-[#DBEAFE] text-[#0056B3] flex items-center justify-center shrink-0">
+                <Package className="w-4 h-4" strokeWidth={2} />
+              </div>
+              <span className="text-[11px] font-bold uppercase tracking-wide text-[#475569] leading-tight">
+                Estoque Total
               </span>
-              <IndicatorExplainer
-                titulo="Valor do Estoque Total"
-                significado="Mostra quanto dinheiro da sua empresa está investido nas mercadorias armazenadas atualmente na loja."
-                comoCalculado="Soma de (Quantidade em Estoque × Custo de Compra Unitário) de cada produto ativo."
-              />
             </div>
-            <div className="text-2xl font-extrabold text-[#1E293B] mt-0.5 tabular-nums">
+            <IndicatorExplainer
+              titulo="Valor do Estoque Total"
+              significado="Mostra quanto dinheiro da sua empresa está investido nas mercadorias armazenadas atualmente na loja."
+              comoCalculado="Soma de (Quantidade em Estoque × Custo de Compra Unitário) de cada produto ativo."
+            />
+          </div>
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-xl font-extrabold text-[#1E293B] tabular-nums tracking-tight">
               {formatBRL(valorEstoqueTotal)}
-            </div>
+            </span>
+            <span className="text-[11px] text-[#64748B] shrink-0">a custo</span>
           </div>
         </div>
 
         {/* KPI 2: ESTOQUE BAIXO */}
-        <div className="althus-card p-5 flex items-center gap-4">
-          <div className="w-12 h-12 rounded-full bg-[#B91C1C] text-white flex items-center justify-center shrink-0">
-            <AlertTriangle className="w-5 h-5" strokeWidth={1.8} />
-          </div>
-          <div>
-            <div className="flex items-center gap-1">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-[#64748B]">
-                ESTOQUE BAIXO
+        <div className="althus-card px-4 py-3.5 flex flex-col justify-between gap-2 min-w-0">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-[#FEE2E2] text-[#B91C1C] flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-4 h-4" strokeWidth={2} />
+              </div>
+              <span className="text-[11px] font-bold uppercase tracking-wide text-[#475569] leading-tight">
+                Estoque Baixo
               </span>
-              <IndicatorExplainer
-                titulo="Produtos com Estoque Baixo"
-                significado="Quantidade de produtos cujo saldo atual já atingiu ou ficou abaixo do limite mínimo de segurança para não faltar mercadoria ao cliente."
-                comoCalculado="Contagem de produtos ativos em que o Estoque Atual é menor ou igual ao Estoque Mínimo configurado."
-              />
             </div>
-            <div className="text-2xl font-extrabold text-[#1E293B] mt-0.5 tabular-nums">
+            <IndicatorExplainer
+              titulo="Produtos com Estoque Baixo"
+              significado="Quantidade de produtos cujo saldo atual já atingiu ou ficou abaixo do limite mínimo de segurança para não faltar mercadoria ao cliente."
+              comoCalculado="Contagem de produtos ativos em que o Estoque Atual é menor ou igual ao Estoque Mínimo configurado."
+            />
+          </div>
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-xl font-extrabold text-[#1E293B] tabular-nums tracking-tight">
               {produtosBaixoCount} {produtosBaixoCount === 1 ? 'produto' : 'produtos'}
-            </div>
+            </span>
+            <span className="text-[11px] text-[#64748B] shrink-0">para repor</span>
           </div>
         </div>
 
         {/* KPI 3: SEM GIRO (> 60 DIAS) */}
-        <div className="althus-card p-5 flex items-center gap-4">
-          <div className="w-12 h-12 rounded-full bg-[#B45309] text-white flex items-center justify-center shrink-0">
-            <Clock className="w-5 h-5" strokeWidth={1.8} />
-          </div>
-          <div>
-            <div className="flex items-center gap-1">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-[#64748B]">
-                SEM GIRO (&gt; 60 DIAS)
+        <div className="althus-card px-4 py-3.5 flex flex-col justify-between gap-2 min-w-0">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-[#FEF3C7] text-[#B45309] flex items-center justify-center shrink-0">
+                <Clock className="w-4 h-4" strokeWidth={2} />
+              </div>
+              <span className="text-[11px] font-bold uppercase tracking-wide text-[#475569] leading-tight">
+                Sem Giro (&gt; 60 dias)
               </span>
-              <IndicatorExplainer
-                titulo="Itens Sem Giro (> 60 dias)"
-                significado="Itens que estão parados na prateleira há mais de dois meses sem nenhuma venda realizada."
-                comoCalculado="Contagem de produtos com saldo positivo em estoque que não tiveram venda registrada nos últimos 60 dias."
-              />
             </div>
-            <div className="text-2xl font-extrabold text-[#1E293B] mt-0.5 tabular-nums">
+            <IndicatorExplainer
+              titulo="Itens Sem Giro (> 60 dias)"
+              significado="Itens que estão parados na prateleira há mais de dois meses sem nenhuma venda realizada."
+              comoCalculado="Contagem de produtos com saldo positivo em estoque que não tiveram venda registrada nos últimos 60 dias."
+            />
+          </div>
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-xl font-extrabold text-[#1E293B] tabular-nums tracking-tight">
               {produtosSemGiro.length} {produtosSemGiro.length === 1 ? 'item' : 'itens'}
-            </div>
+            </span>
+            <span className="text-[11px] text-[#64748B] shrink-0">parados</span>
           </div>
         </div>
 
         {/* KPI 4: COBERTURA */}
-        <div className="althus-card p-5 flex items-center gap-4">
-          <div className="w-12 h-12 rounded-full bg-[#047857] text-white flex items-center justify-center shrink-0">
-            <Package className="w-5 h-5" strokeWidth={1.8} />
-          </div>
-          <div>
-            <div className="flex items-center gap-1">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-[#64748B]">
-                COBERTURA
+        <div className="althus-card px-4 py-3.5 flex flex-col justify-between gap-2 min-w-0">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-[#D1FAE5] text-[#047857] flex items-center justify-center shrink-0">
+                <Boxes className="w-4 h-4" strokeWidth={2} />
+              </div>
+              <span className="text-[11px] font-bold uppercase tracking-wide text-[#475569] leading-tight">
+                Cobertura de Estoque
               </span>
-              <IndicatorExplainer
-                titulo="Cobertura Média de Estoque"
-                significado="Estima por quantos dias o seu estoque atual consegue atender às vendas da loja mantendo o ritmo médio diário."
-                comoCalculado="Total de Unidades em Estoque ÷ Média de Unidades Vendidas por Dia nos últimos 30 dias."
-              />
             </div>
-            <div className="text-2xl font-extrabold text-[#1E293B] mt-0.5 tabular-nums">
+            <IndicatorExplainer
+              titulo="Cobertura Média de Estoque"
+              significado="Estima por quantos dias o seu estoque atual consegue atender às vendas da loja mantendo o ritmo médio diário."
+              comoCalculado="Total de Unidades em Estoque ÷ Média de Unidades Vendidas por Dia nos últimos 30 dias."
+            />
+          </div>
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-xl font-extrabold text-[#1E293B] tabular-nums tracking-tight">
               {Math.round(coberturaDias)} {Math.round(coberturaDias) === 1 ? 'dia' : 'dias'}
-            </div>
+            </span>
+            <span className="text-[11px] text-[#64748B] shrink-0">estimativa</span>
           </div>
         </div>
       </section>
