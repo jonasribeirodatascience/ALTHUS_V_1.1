@@ -124,6 +124,13 @@ export const PrecificacaoView: React.FC<PrecificacaoViewProps> = ({
             </div>
           )}
 
+          {!resultadoPrecificacao.erro && !resultadoPrecificacao.data && (
+            <p className="text-xs text-[#64748B] text-center py-3">
+              Informe o <strong>Custo de Compra do Produto (R$)</strong> e seus percentuais acima
+              para calcular o preço de venda sugerido.
+            </p>
+          )}
+
           {resultadoPrecificacao.data && (
             <>
               <div className="flex flex-wrap items-baseline justify-between gap-4 pb-4 border-b border-[#E2E8F0]">

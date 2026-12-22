@@ -463,14 +463,17 @@ export default function App() {
   }, [produtos, relatorioIndicadores, dadosEmpresa.limiteDescontoOperador]);
 
   const [calcParams, setCalcParams] = useState<ParametrosPrecificacao>({
-    custoUnitario: 60.0,
-    despesasVariaveisPercentual: 7.0,
-    despesasFixasPercentual: 20.0,
-    margemLucroDesejadaPercentual: 10.0,
+    custoUnitario: 0,
+    despesasVariaveisPercentual: 0,
+    despesasFixasPercentual: 0,
+    margemLucroDesejadaPercentual: 0,
     arredondamento: 'TERMINADO_90',
   });
 
   const resultadoPrecificacao = useMemo(() => {
+    if (calcParams.custoUnitario <= 0) {
+      return { data: null, erro: null };
+    }
     try {
       return { data: calcularPrecificacao(calcParams), erro: null };
     } catch (e: any) {
@@ -640,6 +643,8 @@ export default function App() {
                 {activeTab === 'produtos' && (
                   <ProdutosView
                     produtos={produtos}
+                    vendas={vendas}
+                    coberturaDias={relatorioIndicadores.coberturaEstoqueDias.valor}
                     role={role}
                     onReporEstoque={async (pId, qtd) => {
                       try {
@@ -745,6 +750,8 @@ export default function App() {
                 {activeTab === 'caixa' && (
                   <CaixaView
                     role={role}
+                    usuarioNome={usuario?.nome}
+                    vendas={vendas}
                     onConfirmFechamento={async (fechamento) => {
                       try {
                         const resp = await apiRequest<{ fechamento: FechamentoCaixaDTO }>(

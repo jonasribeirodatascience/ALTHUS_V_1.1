@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   DollarSign,
   TrendingUp,
@@ -7,17 +7,12 @@ import {
   Scale,
   Heart,
   AlertTriangle,
-  Clock,
   Info,
   Package,
   ShoppingCart,
   Calendar,
-  ChevronDown,
-  ArrowUpRight,
   PlusSquare,
   CheckCircle2,
-  FileText,
-  SlidersHorizontal,
   Layers,
   Activity,
 } from 'lucide-react';
@@ -27,6 +22,7 @@ import {
   ProdutoDTO,
   VendaDTO,
   formatBRL,
+  roundCurrency,
   TEXTOS_AJUDA_EMPREENDEDOR,
 } from '@althus/shared';
 import { IndicatorExplainer } from '../../components/IndicatorExplainer';
@@ -47,109 +43,341 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   alertas,
   relatorioIndicadores,
   produtos = [],
+  vendas = [],
   onNavigate,
   metasFeatureFlagAtiva = false,
 }) => {
   const [abaProdutos, setAbaProdutos] = useState<'vendidos' | 'lucrativos' | 'baixo'>('vendidos');
-  // V-08: Simulador de valores extremos (R$ 0,00, −R$ 12.345,67, R$ 9.999.999.999,99 e 100,0%)
-  const [modoExtremo, setModoExtremo] = useState<'PADRAO' | 'EXTREMOS'>('PADRAO');
 
-  const receitaValor =
-    modoExtremo === 'EXTREMOS'
-      ? 9999999999.99
-      : relatorioIndicadores.faturamento.valor || 48750.0;
-  const lucroValor =
-    modoExtremo === 'EXTREMOS'
-      ? -12345.67
-      : relatorioIndicadores.lucroLiquidoGerencial?.valor ??
-        (relatorioIndicadores.resultadoGerencial.valor > 0
-          ? relatorioIndicadores.resultadoGerencial.valor
-          : 9850.0);
-  const fluxoCaixaValor =
-    modoExtremo === 'EXTREMOS' ? 0 : relatorioIndicadores.saldoCaixaAtual || 15260.0;
-  const ticketMedioValor =
-    modoExtremo === 'EXTREMOS'
-      ? 1234.56
-      : relatorioIndicadores.ticketMedio.valor > 0
-      ? relatorioIndicadores.ticketMedio.valor
-      : 85.4;
-  const pontoEquilibrioValor =
-    relatorioIndicadores.pontoEquilibrioMensal.valor > 0
-      ? relatorioIndicadores.pontoEquilibrioMensal.valor
-      : 31200.0;
+  const produtosAtivos = useMemo(
+    () => produtos.filter((p) => !p.deletedAt && p.ativo),
+    [produtos]
+  );
 
-  // V-14: Novos indicadores gerenciais
-  const margemContribuicaoPct =
-    modoExtremo === 'EXTREMOS'
-      ? 100.0
-      : relatorioIndicadores.margemContribuicaoPercentual?.valor || 38.4;
-  const margemContribuicaoReais =
-    (relatorioIndicadores.lucroBruto?.valor || 20000.0) -
-    (relatorioIndicadores.despesasVariaveis?.valor || 1280.0);
+  const vendasConfirmadas = useMemo(
+    () => vendas.filter((v) => !v.deletedAt && v.status === 'CONFIRMADA'),
+    [vendas]
+  );
+
+  // 100% dados reais calculados pelo motor financeiro (sem valores fictícios)
+  const receitaValor = roundCurrency(relatorioIndicadores.faturamento.valor || 0);
+  const lucroValor = roundCurrency(
+    relatorioIndicadores.lucroLiquidoGerencial?.valor ??
+      relatorioIndicadores.resultadoGerencial.valor ??
+      0
+  );
+  const fluxoCaixaValor = roundCurrency(relatorioIndicadores.saldoCaixaAtual || 0);
+  const ticketMedioValor = roundCurrency(relatorioIndicadores.ticketMedio.valor || 0);
+  const pontoEquilibrioValor = roundCurrency(
+    relatorioIndicadores.pontoEquilibrioMensal.valor || 0
+  );
+
+  const margemContribuicaoPct = roundCurrency(
+    relatorioIndicadores.margemContribuicaoPercentual?.valor ?? 0
+  );
+  const margemContribuicaoReais = roundCurrency(
+    (relatorioIndicadores.lucroBruto?.valor ?? 0) -
+      (relatorioIndicadores.despesasVariaveis?.valor ?? 0)
+  );
   const capitalDeGiroObj = relatorioIndicadores.capitalDeGiro;
-  const capitalDeGiroValor = capitalDeGiroObj?.valor || 42500.0;
+  const capitalDeGiroValor = roundCurrency(capitalDeGiroObj?.valor ?? 0);
   const ebitdaObj = relatorioIndicadores.ebitdaGerencial;
-  const ebitdaValor = ebitdaObj?.valor || 11400.0;
+  const ebitdaValor = roundCurrency(ebitdaObj?.valor ?? 0);
   const lucroGerencialObj = relatorioIndicadores.lucroLiquidoGerencial;
 
-  const estoqueTotalValor =
-    relatorioIndicadores.valorEstoqueCusto.valor > 0
-      ? relatorioIndicadores.valorEstoqueCusto.valor
-      : 245680.0;
-  const giroValor =
-    relatorioIndicadores.giroEstoque.valor > 0 ? relatorioIndicadores.giroEstoque.valor : 2.8;
-  const coberturaDias =
-    relatorioIndicadores.coberturaEstoqueDias.valor > 0
-      ? relatorioIndicadores.coberturaEstoqueDias.valor
-      : 32;
+  const estoqueTotalValor = roundCurrency(relatorioIndicadores.valorEstoqueCusto.valor || 0);
+  const giroValor = roundCurrency(relatorioIndicadores.giroEstoque.valor || 0);
+  const coberturaDias = Math.round(relatorioIndicadores.coberturaEstoqueDias.valor || 0);
 
-  const produtosEstoqueBaixo = produtos.filter(
-    (p) => p.ativo && p.estoqueAtual <= p.estoqueMinimo
+  const produtosEstoqueBaixo = useMemo(
+    () =>
+      produtosAtivos
+        .filter((p) => p.estoqueAtual <= p.estoqueMinimo)
+        .sort((a, b) => a.estoqueAtual - b.estoqueAtual),
+    [produtosAtivos]
   );
-  const qtdEstoqueBaixo = produtosEstoqueBaixo.length || 5;
+  const qtdEstoqueBaixo = produtosEstoqueBaixo.length;
 
-  const saudeNota = 82;
+  // Índice de Saúde da Empresa calculado apenas com dados reais
+  const possuiDadosParaSaude = vendasConfirmadas.length > 0 || produtosAtivos.length > 0;
+  const saudeNota = useMemo(() => {
+    if (!possuiDadosParaSaude) return 0;
+    let pontos = 0;
+    if (fluxoCaixaValor > 0) pontos += 25;
+    if (lucroValor > 0) pontos += 25;
+    else if (lucroValor === 0 && receitaValor > 0) pontos += 10;
+
+    if (pontoEquilibrioValor > 0) {
+      const coberturaPe = Math.min(1, receitaValor / pontoEquilibrioValor);
+      pontos += Math.round(coberturaPe * 25);
+    } else if (receitaValor > 0) {
+      pontos += 25;
+    }
+
+    if (produtosAtivos.length > 0) {
+      const taxaOk = 1 - qtdEstoqueBaixo / produtosAtivos.length;
+      pontos += Math.round(Math.max(0, taxaOk) * 25);
+    } else {
+      pontos += 15;
+    }
+    return Math.min(100, Math.max(0, pontos));
+  }, [
+    possuiDadosParaSaude,
+    fluxoCaixaValor,
+    lucroValor,
+    receitaValor,
+    pontoEquilibrioValor,
+    produtosAtivos.length,
+    qtdEstoqueBaixo,
+  ]);
+
+  const saudeStatus = useMemo(() => {
+    if (!possuiDadosParaSaude) {
+      return {
+        label: 'Sem dados',
+        badgeClass: 'bg-[#F1F5F9] text-[#64748B]',
+        ringColor: '#CBD5E1',
+        iconColor: 'text-[#64748B]',
+      };
+    }
+    if (saudeNota >= 70) {
+      return {
+        label: 'Saudável',
+        badgeClass: 'bg-[#D1FAE5] text-[#047857]',
+        ringColor: '#10B981',
+        iconColor: 'text-[#047857]',
+      };
+    }
+    if (saudeNota >= 40) {
+      return {
+        label: 'Atenção',
+        badgeClass: 'bg-[#FEF3C7] text-[#B45309]',
+        ringColor: '#F59E0B',
+        iconColor: 'text-[#B45309]',
+      };
+    }
+    return {
+      label: 'Crítico',
+      badgeClass: 'bg-[#FEE2E2] text-[#B91C1C]',
+      ringColor: '#EF4444',
+      iconColor: 'text-[#B91C1C]',
+    };
+  }, [possuiDadosParaSaude, saudeNota]);
+
   const circunferencia = 2 * Math.PI * 58;
-  const strokeDashoffset = circunferencia - (saudeNota / 100) * circunferencia;
+  const strokeDashoffset = possuiDadosParaSaude
+    ? circunferencia - (saudeNota / 100) * circunferencia
+    : circunferencia;
+
+  // Evolução real da receita nas semanas do mês atual
+  const evolucaoReceita = useMemo(() => {
+    const agora = new Date();
+    const anoAtual = agora.getFullYear();
+    const mesAtual = agora.getMonth();
+    const vendasMes = vendasConfirmadas.filter((v) => {
+      const d = new Date(v.dataHoraVenda);
+      return d.getFullYear() === anoAtual && d.getMonth() === mesAtual;
+    });
+
+    const semanas = [0, 0, 0, 0];
+    const porDia = new Map<string, number>();
+
+    for (const v of vendasMes) {
+      const d = new Date(v.dataHoraVenda);
+      const dia = d.getDate();
+      const idxSemana = Math.min(3, Math.floor((dia - 1) / 7));
+      semanas[idxSemana] = roundCurrency(semanas[idxSemana] + v.valorLiquido);
+      const chaveDia = v.dataHoraVenda.slice(0, 10);
+      porDia.set(chaveDia, roundCurrency((porDia.get(chaveDia) || 0) + v.valorLiquido));
+    }
+
+    const acumulado: number[] = [];
+    let soma = 0;
+    for (const val of semanas) {
+      soma = roundCurrency(soma + val);
+      acumulado.push(soma);
+    }
+
+    const maxAcumulado = Math.max(...acumulado, 0);
+    const tetoGrafico = maxAcumulado > 0 ? Math.ceil(maxAcumulado / 1000) * 1000 : 1000;
+    const diasComVenda = porDia.size;
+    const maiorReceitaDia =
+      diasComVenda > 0 ? roundCurrency(Math.max(...Array.from(porDia.values()))) : 0;
+    const diasDecorridos = Math.max(1, agora.getDate());
+    const receitaMediaDia =
+      vendasMes.length > 0 ? roundCurrency(soma / diasDecorridos) : 0;
+
+    return {
+      acumulado,
+      tetoGrafico,
+      temVendas: vendasMes.length > 0,
+      qtdVendasMes: vendasMes.length,
+      receitaMediaDia,
+      maiorReceitaDia,
+    };
+  }, [vendasConfirmadas]);
+
+  // Ranking real de produtos em destaque
+  const produtosDestaque = useMemo(() => {
+    if (abaProdutos === 'baixo') {
+      return produtosEstoqueBaixo.slice(0, 5).map((p) => ({
+        nome: p.nome,
+        qtd: `${p.estoqueAtual} ${p.unidade}`,
+        total: roundCurrency(p.estoqueAtual * p.custoUnitario),
+      }));
+    }
+
+    const mapaProdutos = new Map(produtos.map((p) => [p.id, p]));
+    const agregado = new Map<
+      string,
+      { nome: string; qtd: number; unidade: string; receita: number; lucro: number }
+    >();
+
+    for (const v of vendasConfirmadas) {
+      for (const item of v.itens || []) {
+        const prod = mapaProdutos.get(item.produtoId);
+        const custoUnit = prod?.custoUnitario ?? 0;
+        const atual = agregado.get(item.produtoId) || {
+          nome: item.produtoNome || prod?.nome || 'Produto',
+          qtd: 0,
+          unidade: prod?.unidade || 'un',
+          receita: 0,
+          lucro: 0,
+        };
+        atual.qtd = roundCurrency(atual.qtd + item.quantidade);
+        atual.receita = roundCurrency(atual.receita + item.valorTotal);
+        atual.lucro = roundCurrency(
+          atual.lucro + (item.valorTotal - custoUnit * item.quantidade)
+        );
+        agregado.set(item.produtoId, atual);
+      }
+    }
+
+    const lista = Array.from(agregado.values());
+    if (abaProdutos === 'lucrativos') {
+      return lista
+        .sort((a, b) => b.lucro - a.lucro)
+        .slice(0, 5)
+        .map((i) => ({
+          nome: i.nome,
+          qtd: `${i.qtd} ${i.unidade}`,
+          total: i.lucro,
+        }));
+    }
+
+    return lista
+      .sort((a, b) => b.qtd - a.qtd)
+      .slice(0, 5)
+      .map((i) => ({
+        nome: i.nome,
+        qtd: `${i.qtd} ${i.unidade}`,
+        total: i.receita,
+      }));
+  }, [abaProdutos, produtos, produtosEstoqueBaixo, vendasConfirmadas]);
+
+  // Feed real de atividades recentes (vendas e produtos reais cadastrados)
+  const atividadesRecentes = useMemo(() => {
+    type ItemAtividade = {
+      id: string;
+      tipo: 'venda' | 'produto';
+      titulo: string;
+      detalhe: string;
+      dataIso: string;
+    };
+
+    const lista: ItemAtividade[] = [];
+
+    for (const v of vendasConfirmadas.slice(0, 5)) {
+      lista.push({
+        id: `v-${v.id}`,
+        tipo: 'venda',
+        titulo: 'Venda realizada',
+        detalhe: `PDV · ${formatBRL(v.valorLiquido)} (${v.formaPagamento})`,
+        dataIso: v.dataHoraVenda,
+      });
+    }
+
+    for (const p of produtosAtivos.slice(0, 5)) {
+      lista.push({
+        id: `p-${p.id}`,
+        tipo: 'produto',
+        titulo: 'Produto cadastrado',
+        detalhe: `${p.nome} · Estoque: ${p.estoqueAtual} ${p.unidade}`,
+        dataIso: p.createdAt || p.updatedAt || '',
+      });
+    }
+
+    return lista
+      .sort((a, b) => (b.dataIso || '').localeCompare(a.dataIso || ''))
+      .slice(0, 5);
+  }, [vendasConfirmadas, produtosAtivos]);
+
+  const formatarDataCurta = (iso: string) => {
+    if (!iso) return 'Recente';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return 'Recente';
+    return d.toLocaleString('pt-BR', {
+      day: '2-digit',
+      month: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  };
+
+  // Coordenadas reais do gráfico SVG de evolução da receita
+  const pontosGrafico = useMemo(() => {
+    const xs = [58, 137, 216, 295];
+    const yBase = 160;
+    const yTopo = 20;
+    const altura = yBase - yTopo;
+    return evolucaoReceita.acumulado.map((val, i) => {
+      const ratio =
+        evolucaoReceita.temVendas && evolucaoReceita.tetoGrafico > 0
+          ? Math.min(1, Math.max(0, val / evolucaoReceita.tetoGrafico))
+          : 0;
+      return {
+        x: xs[i],
+        y: roundCurrency(yBase - ratio * altura),
+      };
+    });
+  }, [evolucaoReceita]);
+
+  const linhaSvg = pontosGrafico
+    .map((pt, idx) => `${idx === 0 ? 'M' : 'L'} ${pt.x} ${pt.y}`)
+    .join(' ');
+  const areaSvg = `${linhaSvg} L ${pontosGrafico[3].x} 160 L ${pontosGrafico[0].x} 160 Z`;
+
+  const formatarEixoY = (valor: number) => {
+    if (valor === 0) return 'R$ 0';
+    if (valor >= 1000) return `R$ ${(valor / 1000).toFixed(valor % 1000 === 0 ? 0 : 1)}k`;
+    return `R$ ${Math.round(valor)}`;
+  };
+
+  const mesAtualLabel = new Date().toLocaleDateString('pt-BR', {
+    month: 'long',
+    year: 'numeric',
+  });
 
   return (
     <div className="space-y-6">
-      {/* Barra superior: Seletor de Período + Botão de Teste de Valores Extremos (V-08) */}
+      {/* Barra superior: Período */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <button
-          type="button"
-          onClick={() =>
-            setModoExtremo((prev) => (prev === 'PADRAO' ? 'EXTREMOS' : 'PADRAO'))
-          }
-          className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-bold transition ${
-            modoExtremo === 'EXTREMOS'
-              ? 'bg-[#0A1128] text-white border-[#0A1128]'
-              : 'bg-white text-[#64748B] border-[#E2E8F0] hover:text-[#1E293B]'
-          }`}
-          title="Testar valores extremos (R$ 0,00, −R$ 12.345,67, R$ 9.999.999.999,99 e 100,0%)"
-        >
-          <SlidersHorizontal className="w-3.5 h-3.5" />
-          <span>
-            {modoExtremo === 'EXTREMOS'
-              ? 'Modo de Teste V-08 Ativo (Valores Extremos)'
-              : 'Testar números extremos (V-08)'}
-          </span>
-        </button>
+        <div>
+          <p className="text-xs text-[#64748B]">
+            Indicadores calculados em tempo real com base nos registros salvos da sua empresa.
+          </p>
+        </div>
 
         <div className="flex items-center gap-2">
           <span className="text-xs font-medium text-[#64748B]">Período:</span>
-          <button
-            type="button"
-            className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] bg-white border border-[#E2E8F0] rounded-lg text-xs font-semibold text-[#1E293B] shadow-card hover:bg-[#F8FAFC] transition"
-          >
+          <div className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] bg-white border border-[#E2E8F0] rounded-lg text-xs font-semibold text-[#1E293B] shadow-card capitalize">
             <Calendar className="w-4 h-4 text-[#64748B]" strokeWidth={1.8} />
-            <span>Este mês</span>
-            <ChevronDown className="w-3.5 h-3.5 text-[#64748B]" strokeWidth={1.8} />
-          </button>
+            <span>{mesAtualLabel}</span>
+          </div>
         </div>
       </div>
 
-      {/* 1. FILA DE 5 KPIs PRINCIPAIS (V-08 + V-09: grade com --althus-card-gap: 16px e MetricValue) */}
+      {/* 1. FILA DE 5 KPIs PRINCIPAIS */}
       <section
         aria-label="Indicadores principais do mês"
         className="althus-card-grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5"
@@ -179,12 +407,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
             <MetricValue value={receitaValor} type="currency" size="md" />
           </div>
-          <div className="mt-3 pt-2 border-t border-[#EDF2F7] flex items-center gap-1.5 text-xs">
-            <span className="font-bold text-[#047857] inline-flex items-center tabular-nums">
-              <ArrowUpRight className="w-3.5 h-3.5 mr-0.5" strokeWidth={2.2} />
-              12,5%
+          <div className="mt-3 pt-2 border-t border-[#EDF2F7] flex items-center justify-between text-xs text-[#64748B]">
+            <span>
+              {vendasConfirmadas.length > 0
+                ? `${vendasConfirmadas.length} venda(s) confirmada(s)`
+                : 'Sem vendas no período'}
             </span>
-            <span className="text-[#64748B]">vs período anterior</span>
           </div>
         </div>
 
@@ -214,12 +442,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
             <MetricValue value={lucroValor} type="currency" size="md" />
           </div>
-          <div className="mt-3 pt-2 border-t border-[#EDF2F7] flex items-center gap-1.5 text-xs">
-            <span className="font-bold text-[#047857] inline-flex items-center tabular-nums">
-              <ArrowUpRight className="w-3.5 h-3.5 mr-0.5" strokeWidth={2.2} />
-              8,2%
-            </span>
-            <span className="text-[#64748B]">vs período anterior</span>
+          <div className="mt-3 pt-2 border-t border-[#EDF2F7] flex items-center justify-between text-xs text-[#64748B]">
+            <span>Receita − CMV − Despesas</span>
           </div>
         </div>
 
@@ -242,18 +466,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 titulo="Fluxo de Caixa Disponível"
                 significado="Indica o dinheiro efetivamente disponível no caixa da empresa hoje, somando o saldo inicial com o que entrou de vendas e descontando as contas já pagas."
                 comoCalculado="Saldo Inicial de Caixa + Entradas Recebidas no Período − Contas e Despesas Pagas."
-                dadosUsados="Movimentações de caixa e contas pagas."
+                dadosUsados="Saldo inicial, vendas e contas pagas."
                 onOpenAcademy={onNavigate ? () => onNavigate('academy') : undefined}
               />
             </div>
             <MetricValue value={fluxoCaixaValor} type="currency" size="md" />
           </div>
-          <div className="mt-3 pt-2 border-t border-[#EDF2F7] flex items-center gap-1.5 text-xs">
-            <span className="font-bold text-[#047857] inline-flex items-center tabular-nums">
-              <ArrowUpRight className="w-3.5 h-3.5 mr-0.5" strokeWidth={2.2} />
-              14,3%
-            </span>
-            <span className="text-[#64748B]">vs período anterior</span>
+          <div className="mt-3 pt-2 border-t border-[#EDF2F7] flex items-center justify-between text-xs text-[#64748B]">
+            <span>Saldo disponível atual</span>
           </div>
         </div>
 
@@ -282,12 +502,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
             <MetricValue value={ticketMedioValor} type="currency" size="md" />
           </div>
-          <div className="mt-3 pt-2 border-t border-[#EDF2F7] flex items-center gap-1.5 text-xs">
-            <span className="font-bold text-[#047857] inline-flex items-center tabular-nums">
-              <ArrowUpRight className="w-3.5 h-3.5 mr-0.5" strokeWidth={2.2} />
-              7,6%
-            </span>
-            <span className="text-[#64748B]">vs período anterior</span>
+          <div className="mt-3 pt-2 border-t border-[#EDF2F7] flex items-center justify-between text-xs text-[#64748B]">
+            <span>Média por atendimento</span>
           </div>
         </div>
 
@@ -317,13 +533,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
             <MetricValue value={pontoEquilibrioValor} type="currency" size="md" />
           </div>
-          <div className="mt-3 pt-2 border-t border-[#EDF2F7] flex items-center justify-between text-xs">
-            <span className="font-bold text-[#047857]">Ponto de equilíbrio monitorado</span>
+          <div className="mt-3 pt-2 border-t border-[#EDF2F7] flex items-center justify-between text-xs text-[#64748B]">
+            <span>
+              {pontoEquilibrioValor > 0
+                ? 'Vendas necessárias p/ empatar'
+                : 'Cadastre despesas fixas e vendas'}
+            </span>
           </div>
         </div>
       </section>
 
-      {/* V-14 + V-15: 4 Cartões de Novos Indicadores Gerenciais (Margem de contribuição, Capital de giro, Lucro líquido gerencial, EBITDA gerencial) */}
+      {/* 4 Cartões de Indicadores Gerenciais */}
       <section
         aria-label="Indicadores gerenciais de rentabilidade e liquidez"
         className="althus-card-grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4"
@@ -351,7 +571,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
           <div className="mt-3 pt-2 border-t border-[#EDF2F7] flex items-center justify-between text-xs text-[#64748B]">
             <span>Sobra p/ pagar despesas fixas</span>
-            <span className="font-bold text-[#047857]">+2,1 p.p. vs anterior</span>
           </div>
         </div>
 
@@ -376,14 +595,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <MissingDataAlert
                 indicador="Capital de giro"
                 itensFaltantes={['Saldo de caixa ou estoque a custo']}
-                rotuloBotao="Corrigir agora"
-                onCorrigirAgora={onNavigate ? () => onNavigate('caixa') : undefined}
+                rotuloBotao="Configurar agora"
+                onCorrigirAgora={onNavigate ? () => onNavigate('configuracoes') : undefined}
               />
             )}
           </div>
           <div className="mt-3 pt-2 border-t border-[#EDF2F7] flex items-center justify-between text-xs text-[#64748B]">
             <span>Caixa + Receber + Estoque − Pagar</span>
-            <span className="font-bold text-[#047857]">+5,4% vs anterior</span>
           </div>
         </div>
 
@@ -409,7 +627,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               />
             </div>
             <MetricValue value={lucroValor} type="currency" size="md" />
-            {lucroGerencialObj?.estado === 'ASSUMIDO' && (
+            {lucroGerencialObj?.estado === 'ASSUMIDO' && vendasConfirmadas.length > 0 && (
               <MissingDataAlert
                 variant="assumed"
                 indicador="Lucro líquido (gerencial)"
@@ -421,7 +639,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
           <div className="mt-3 pt-2 border-t border-[#EDF2F7] flex items-center justify-between text-xs text-[#64748B]">
             <span>Resultado final gerencial</span>
-            <span className="font-bold text-[#047857]">+8,2% vs anterior</span>
           </div>
         </div>
 
@@ -474,18 +691,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <IndicatorExplainer
                   titulo="Índice de Saúde da Empresa (0 a 100)"
                   significado="Resume de 0 a 100 a situação geral do negócio para você saber rapidamente se a loja está saudável, em estado de atenção ou crítica."
-                  comoCalculado="Combina a cobertura do ponto de equilíbrio, margem de lucro e a regularidade do estoque e contas em dia."
-                  dadosUsados="Vendas, despesas e estoque ativo."
+                  comoCalculado="Combina a cobertura do ponto de equilíbrio, margem de lucro, saldo de caixa e regularidade do estoque."
+                  dadosUsados="Vendas, despesas, caixa e estoque ativo."
                 />
               </div>
-              <span className="px-2.5 py-1 rounded-md text-xs font-semibold bg-[#D1FAE5] text-[#047857]">
-                Saudável
+              <span className={`px-2.5 py-1 rounded-md text-xs font-semibold ${saudeStatus.badgeClass}`}>
+                {saudeStatus.label}
               </span>
             </div>
 
             <div
               role="img"
-              aria-label={`Saúde da empresa em ${saudeNota} de 100 pontos, classificada como Saudável`}
+              aria-label={
+                possuiDadosParaSaude
+                  ? `Saúde da empresa em ${saudeNota} de 100 pontos, classificada como ${saudeStatus.label}`
+                  : 'Sem dados suficientes para calcular a saúde da empresa'
+              }
               className="flex flex-col items-center justify-center py-3"
             >
               <div className="relative w-36 h-36 flex items-center justify-center">
@@ -502,7 +723,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     cx="70"
                     cy="70"
                     r="58"
-                    stroke="#10B981"
+                    stroke={saudeStatus.ringColor}
                     strokeWidth="12"
                     strokeLinecap="round"
                     strokeDasharray={circunferencia}
@@ -511,14 +732,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   />
                 </svg>
                 <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-                  <Heart className="w-5 h-5 text-[#047857] mb-0.5" strokeWidth={2} />
+                  <Heart className={`w-5 h-5 ${saudeStatus.iconColor} mb-0.5`} strokeWidth={2} />
                   <span className="text-3xl font-extrabold text-[#1E293B] leading-none tabular-nums">
-                    {saudeNota}
+                    {possuiDadosParaSaude ? saudeNota : '—'}
                   </span>
-                  <span className="text-xs text-[#64748B] mt-1">de 100</span>
+                  <span className="text-xs text-[#64748B] mt-1">
+                    {possuiDadosParaSaude ? 'de 100' : 'aguardando'}
+                  </span>
                 </div>
               </div>
             </div>
+
+            {!possuiDadosParaSaude && (
+              <p className="text-[11px] text-center text-[#64748B] pb-2">
+                Cadastre seus produtos e registre as primeiras vendas para ativar o índice.
+              </p>
+            )}
 
             <div className="grid grid-cols-3 gap-2 pt-3 text-center text-xs">
               <div>
@@ -561,10 +790,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   </div>
                   <div>
                     <span className="text-xs font-bold text-[#1E293B]">Giro de Estoque</span>
-                    <div className="text-[11px] text-[#64748B]">Mês anterior: 2,3 vezes</div>
+                    <div className="text-[11px] text-[#64748B]">Velocidade de reposição</div>
                   </div>
                 </div>
-                <span className="text-sm font-extrabold text-[#047857] tabular-nums">
+                <span className="text-sm font-extrabold text-[#1E293B] tabular-nums">
                   {giroValor.toString().replace('.', ',')} vezes
                 </span>
               </div>
@@ -579,7 +808,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <div className="text-[11px] text-[#64748B]">Valor a preço de custo</div>
                   </div>
                 </div>
-                <span className="text-sm font-extrabold text-[#047857] tabular-nums">
+                <span className="text-sm font-extrabold text-[#1E293B] tabular-nums">
                   {formatBRL(estoqueTotalValor)}
                 </span>
               </div>
@@ -591,10 +820,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   </div>
                   <div>
                     <span className="text-xs font-bold text-[#1E293B]">Cobertura de Estoque</span>
-                    <div className="text-[11px] text-[#64748B]">Ideal: 30 a 45 dias</div>
+                    <div className="text-[11px] text-[#64748B]">Referência: 30 a 45 dias</div>
                   </div>
                 </div>
-                <span className="text-sm font-extrabold text-[#047857] tabular-nums">
+                <span className="text-sm font-extrabold text-[#1E293B] tabular-nums">
                   {coberturaDias} dias
                 </span>
               </div>
@@ -602,7 +831,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
 
-        {/* COLUNA 2: ALERTAS IMPORTANTES */}
+        {/* COLUNA 2: ALERTAS IMPORTANTES (100% REAIS) */}
         <div className="althus-card p-5 flex flex-col justify-between">
           <div className="space-y-3.5">
             <div className="flex items-center justify-between">
@@ -612,83 +841,42 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </h2>
                 <IndicatorExplainer
                   titulo="Alertas Importantes do Negócio"
-                  significado="Avisos automáticos que monitoram estoque mínimo, produtos parados e variações de custo."
-                  comoCalculado="Verificação em tempo real dos limites operacionais da loja."
+                  significado="Avisos automáticos que monitoram estoque mínimo, margens e limites operacionais."
+                  comoCalculado="Verificação em tempo real dos dados reais cadastrados na loja."
                 />
               </div>
             </div>
 
             <div className="space-y-3">
-              <div className="p-3.5 rounded-xl border border-[#E2E8F0] bg-white flex items-center justify-between gap-3">
-                <div className="flex items-start gap-3">
-                  <div className="w-9 h-9 rounded-full bg-[#FEE2E2] text-[#B91C1C] flex items-center justify-center shrink-0 mt-0.5">
-                    <AlertTriangle className="w-4 h-4" strokeWidth={1.8} />
-                  </div>
-                  <div>
-                    <div className="text-xs font-bold text-[#1E293B]">
-                      {qtdEstoqueBaixo} produtos com estoque baixo
+              {qtdEstoqueBaixo > 0 && (
+                <div className="p-3.5 rounded-xl border border-[#E2E8F0] bg-white flex items-center justify-between gap-3">
+                  <div className="flex items-start gap-3">
+                    <div className="w-9 h-9 rounded-full bg-[#FEE2E2] text-[#B91C1C] flex items-center justify-center shrink-0 mt-0.5">
+                      <AlertTriangle className="w-4 h-4" strokeWidth={1.8} />
                     </div>
-                    <p className="text-[11px] text-[#64748B] mt-0.5">
-                      Evite falta de mercadoria nos itens mais vendidos.
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onNavigate && onNavigate('produtos')}
-                  className="text-xs font-semibold text-[#0056B3] hover:underline shrink-0"
-                >
-                  Ver estoque
-                </button>
-              </div>
-
-              <div className="p-3.5 rounded-xl border border-[#E2E8F0] bg-white flex items-center justify-between gap-3">
-                <div className="flex items-start gap-3">
-                  <div className="w-9 h-9 rounded-full bg-[#FEF3C7] text-[#B45309] flex items-center justify-center shrink-0 mt-0.5">
-                    <Clock className="w-4 h-4" strokeWidth={1.8} />
-                  </div>
-                  <div>
-                    <div className="text-xs font-bold text-[#1E293B]">
-                      R$ 4.250,00 em estoque parado
+                    <div>
+                      <div className="text-xs font-bold text-[#1E293B]">
+                        {qtdEstoqueBaixo}{' '}
+                        {qtdEstoqueBaixo === 1
+                          ? 'produto com estoque baixo'
+                          : 'produtos com estoque baixo'}
+                      </div>
+                      <p className="text-[11px] text-[#64748B] mt-0.5">
+                        Evite falta de mercadoria nos itens cadastrados.
+                      </p>
                     </div>
-                    <p className="text-[11px] text-[#64748B] mt-0.5">
-                      Revise esses produtos para liberar capital de giro.
-                    </p>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate && onNavigate('produtos')}
+                    className="text-xs font-semibold text-[#0056B3] hover:underline shrink-0"
+                  >
+                    Ver estoque
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => onNavigate && onNavigate('produtos')}
-                  className="text-xs font-semibold text-[#0056B3] hover:underline shrink-0"
-                >
-                  Ver produtos
-                </button>
-              </div>
+              )}
 
-              <div className="p-3.5 rounded-xl border border-[#E2E8F0] bg-white flex items-center justify-between gap-3">
-                <div className="flex items-start gap-3">
-                  <div className="w-9 h-9 rounded-full bg-[#FEE2E2] text-[#B91C1C] flex items-center justify-center shrink-0 mt-0.5">
-                    <TrendingUp className="w-4 h-4" strokeWidth={1.8} />
-                  </div>
-                  <div>
-                    <div className="text-xs font-bold text-[#1E293B]">
-                      Custo das mercadorias subiu 9%
-                    </div>
-                    <p className="text-[11px] text-[#64748B] mt-0.5">
-                      No último mês. Verifique a formação de preços.
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onNavigate && onNavigate('compras')}
-                  className="text-xs font-semibold text-[#0056B3] hover:underline shrink-0"
-                >
-                  Ver compras
-                </button>
-              </div>
-
-              {alertas.slice(0, 1).map((alerta) => (
+              {alertas.slice(0, 4).map((alerta) => (
                 <div
                   key={alerta.id}
                   className="p-3.5 rounded-xl border border-[#E2E8F0] bg-white flex items-center justify-between gap-3"
@@ -713,6 +901,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   </button>
                 </div>
               ))}
+
+              {qtdEstoqueBaixo === 0 && alertas.length === 0 && (
+                <div className="p-5 rounded-xl border border-dashed border-[#CBD5E1] bg-[#F8FAFC] text-center space-y-2">
+                  <CheckCircle2 className="w-6 h-6 text-[#047857] mx-auto" strokeWidth={1.8} />
+                  <div className="text-xs font-bold text-[#1E293B]">
+                    Nenhum alerta crítico no momento
+                  </div>
+                  <p className="text-[11px] text-[#64748B]">
+                    Conforme você cadastrar produtos, despesas e vendas, o ALTHUS exibirá aqui
+                    avisos automáticos de estoque baixo e margem.
+                  </p>
+                </div>
+              )}
             </div>
           </div>
 
@@ -722,12 +923,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               onClick={() => onNavigate && onNavigate('produtos')}
               className="text-xs font-semibold text-[#0056B3] hover:underline"
             >
-              Ver todos os alertas
+              Gerenciar produtos e estoque
             </button>
           </div>
         </div>
 
-        {/* COLUNA 3: EVOLUÇÃO DA RECEITA */}
+        {/* COLUNA 3: EVOLUÇÃO DA RECEITA (100% REAL) */}
         <div className="althus-card p-5 flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between mb-3">
@@ -737,15 +938,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </h2>
                 <IndicatorExplainer
                   titulo="Evolução da Receita"
-                  significado="Acompanha o ritmo real de vendas acumuladas ao longo das semanas do mês."
-                  comoCalculado="Receita Média/Dia = Receita Acumulada ÷ Dias Úteis Decorridos."
+                  significado="Acompanha o ritmo real de vendas acumuladas ao longo das semanas do mês atual."
+                  comoCalculado="Receita Média/Dia = Receita Acumulada no Mês ÷ Dias Decorridos."
                 />
               </div>
             </div>
 
             <div
               role="img"
-              aria-label="Gráfico de evolução da receita no mês"
+              aria-label="Gráfico de evolução da receita real no mês"
               className="w-full pt-2 pb-4"
             >
               <svg viewBox="0 0 360 210" className="w-full h-auto overflow-visible">
@@ -756,57 +957,58 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   </linearGradient>
                 </defs>
 
-                {[
-                  { y: 20, label: 'R$ 60k' },
-                  { y: 55, label: 'R$ 45k' },
-                  { y: 90, label: 'R$ 30k' },
-                  { y: 125, label: 'R$ 15k' },
-                  { y: 160, label: 'R$ 0' },
-                ].map((grid, idx) => (
-                  <g key={idx}>
-                    <text
-                      x="38"
-                      y={grid.y + 4}
-                      textAnchor="end"
-                      className="text-[10px] fill-[#64748B]"
-                    >
-                      {grid.label}
-                    </text>
-                    <line
-                      x1="48"
-                      y1={grid.y}
-                      x2="345"
-                      y2={grid.y}
-                      stroke="#EDF2F7"
-                      strokeWidth="1"
-                    />
-                  </g>
-                ))}
+                {[1, 0.75, 0.5, 0.25, 0].map((fator, idx) => {
+                  const y = 20 + idx * 35;
+                  const valEixo = evolucaoReceita.temVendas
+                    ? evolucaoReceita.tetoGrafico * fator
+                    : 0;
+                  return (
+                    <g key={idx}>
+                      <text
+                        x="42"
+                        y={y + 4}
+                        textAnchor="end"
+                        className="text-[10px] fill-[#64748B]"
+                      >
+                        {idx === 4 || evolucaoReceita.temVendas ? formatarEixoY(valEixo) : ''}
+                      </text>
+                      <line
+                        x1="48"
+                        y1={y}
+                        x2="345"
+                        y2={y}
+                        stroke="#EDF2F7"
+                        strokeWidth="1"
+                      />
+                    </g>
+                  );
+                })}
 
+                <path d={areaSvg} fill="url(#revAreaGrad)" />
                 <path
-                  d="M 55 155 C 95 142, 120 140, 150 120 C 185 98, 225 65, 295 52 L 295 160 L 55 160 Z"
-                  fill="url(#revAreaGrad)"
-                />
-                <path
-                  d="M 55 155 C 95 142, 120 140, 150 120 C 185 98, 225 65, 295 52"
+                  d={linhaSvg}
                   fill="none"
                   stroke="#0066FF"
                   strokeWidth="2.8"
                   strokeLinecap="round"
+                  strokeLinejoin="round"
                 />
-                <circle
-                  cx="295"
-                  cy="52"
-                  r="4.5"
-                  fill="#FFFFFF"
-                  stroke="#0066FF"
-                  strokeWidth="2.5"
-                />
+                {pontosGrafico.map((pt, idx) => (
+                  <circle
+                    key={idx}
+                    cx={pt.x}
+                    cy={pt.y}
+                    r="4"
+                    fill="#FFFFFF"
+                    stroke="#0066FF"
+                    strokeWidth="2.2"
+                  />
+                ))}
 
                 {[
                   { x: 58, label: 'Sem 1' },
-                  { x: 135, label: 'Sem 2' },
-                  { x: 215, label: 'Sem 3' },
+                  { x: 137, label: 'Sem 2' },
+                  { x: 216, label: 'Sem 3' },
                   { x: 295, label: 'Sem 4' },
                 ].map((tick, idx) => (
                   <text
@@ -820,6 +1022,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   </text>
                 ))}
               </svg>
+              {!evolucaoReceita.temVendas && (
+                <p className="text-[11px] text-center text-[#64748B] mt-1">
+                  Sem vendas registradas neste mês ainda.
+                </p>
+              )}
             </div>
           </div>
 
@@ -827,26 +1034,26 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div>
               <span className="text-[11px] text-[#64748B] block">Receita média / dia</span>
               <strong className="text-sm font-extrabold text-[#1E293B] tabular-nums">
-                R$ 1.625,00
+                {formatBRL(evolucaoReceita.receitaMediaDia)}
               </strong>
             </div>
             <div>
               <span className="text-[11px] text-[#64748B] block">Maior receita do dia</span>
               <strong className="text-sm font-extrabold text-[#047857] tabular-nums">
-                R$ 4.980,00
+                {formatBRL(evolucaoReceita.maiorReceitaDia)}
               </strong>
             </div>
             <div>
-              <span className="text-[11px] text-[#64748B] block">Variação mensal</span>
-              <strong className="text-sm font-extrabold text-[#047857] tabular-nums">
-                12,5%
+              <span className="text-[11px] text-[#64748B] block">Vendas no mês</span>
+              <strong className="text-sm font-extrabold text-[#1E293B] tabular-nums">
+                {evolucaoReceita.qtdVendasMes}
               </strong>
             </div>
           </div>
         </div>
       </section>
 
-      {/* 3. LINHA INFERIOR (V-10: Quando metasFeatureFlagAtiva === false, oculta o espaço de metas nos cartões sem exibir "sem meta") */}
+      {/* 3. LINHA INFERIOR */}
       <section
         className={`althus-card-grid grid-cols-1 ${
           metasFeatureFlagAtiva ? 'lg:grid-cols-3' : 'lg:grid-cols-2'
@@ -871,34 +1078,25 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   onClick={() => onNavigate && onNavigate('metasPlanoAcao')}
                   className="text-xs font-semibold text-[#0056B3] hover:underline"
                 >
-                  Editar metas
+                  Configurar metas
                 </button>
               </div>
 
-              <div className="space-y-2">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-bold text-[#1E293B]">Receita</span>
-                  <span className="font-extrabold text-[#047857] tabular-nums">89%</span>
-                </div>
-                <div className="w-full h-2 rounded-full bg-[#EDF2F7] overflow-hidden">
-                  <div className="h-full rounded-full bg-[#10B981]" style={{ width: '89%' }} />
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-bold text-[#1E293B]">Lucro Líquido</span>
-                  <span className="font-extrabold text-[#047857] tabular-nums">98%</span>
-                </div>
-                <div className="w-full h-2 rounded-full bg-[#EDF2F7] overflow-hidden">
-                  <div className="h-full rounded-full bg-[#10B981]" style={{ width: '98%' }} />
-                </div>
+              <div className="p-4 rounded-xl bg-[#F8FAFC] border border-dashed border-[#CBD5E1] text-xs text-[#64748B] text-center space-y-2">
+                <p>Defina suas metas reais de faturamento e lucro para acompanhar o progresso aqui.</p>
+                <button
+                  type="button"
+                  onClick={() => onNavigate && onNavigate('metasPlanoAcao')}
+                  className="text-xs font-bold text-[#0056B3] hover:underline"
+                >
+                  Abrir Metas e Plano de Ação
+                </button>
               </div>
             </div>
           </div>
         )}
 
-        {/* Card: PRODUTOS EM DESTAQUE */}
+        {/* Card: PRODUTOS EM DESTAQUE (100% REAL) */}
         <div className="althus-card p-5 flex flex-col justify-between">
           <div className="space-y-4">
             <div className="flex items-center justify-between">
@@ -909,7 +1107,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <IndicatorExplainer
                   titulo="Ranking de Produtos em Destaque"
                   significado="Lista os produtos campeões de venda em unidades, os que deixam maior lucro no caixa e os itens que precisam de reposição imediata."
-                  comoCalculado="Ordenação automática das vendas confirmadas no período."
+                  comoCalculado="Ordenação automática das vendas confirmadas e do estoque atual."
                 />
               </div>
               <button
@@ -957,51 +1155,52 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </button>
             </div>
 
-            <div className="divide-y divide-[#EDF2F7] text-xs">
-              {(abaProdutos === 'baixo'
-                ? [
-                    { nome: 'Arroz Nobre Tipo 1 - 5kg', qtd: '4 un.', total: 119.6 },
-                    { nome: 'Camiseta Polo Básica (M/Azul)', qtd: '8 un.', total: 639.2 },
-                    { nome: 'Queijo Muçarela Granel', qtd: '15,5 kg', total: 744.0 },
-                    { nome: 'Camiseta Polo Básica (G/Preto)', qtd: '14 un.', total: 1118.6 },
-                    { nome: 'Óleo de Soja 900ml', qtd: '60 un.', total: 450.0 },
-                  ]
-                : abaProdutos === 'lucrativos'
-                ? [
-                    { nome: 'Camiseta Polo Básica', qtd: '142 un.', total: 11345.8 },
-                    { nome: 'Queijo Muçarela Granel (kg)', qtd: '98 kg', total: 4704.0 },
-                    { nome: 'Arroz Nobre Tipo 1 - 5kg', qtd: '115 un.', total: 3438.5 },
-                    { nome: 'Óleo de Soja 900ml', qtd: '210 un.', total: 1575.0 },
-                    { nome: 'Kit Mercearia Semanal', qtd: '45 un.', total: 4050.0 },
-                  ]
-                : [
-                    { nome: 'Camiseta Polo Básica', qtd: '312 un.', total: 15600.0 },
-                    { nome: 'Arroz Nobre Tipo 1 - 5kg', qtd: '287 un.', total: 8605.0 },
-                    { nome: 'Óleo de Soja 900ml', qtd: '255 un.', total: 3825.0 },
-                    { nome: 'Queijo Muçarela Granel (kg)', qtd: '198 kg', total: 3168.0 },
-                    { nome: 'Café Torrado e Moído 500g', qtd: '176 un.', total: 2992.0 },
-                  ]
-              ).map((item, idx) => (
-                <div key={idx} className="py-2.5 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="w-5 h-5 rounded-full bg-[#F4F6F9] text-[#64748B] font-bold text-[11px] flex items-center justify-center shrink-0">
-                      {idx + 1}
-                    </span>
-                    <span className="font-semibold text-[#1E293B] truncate">{item.nome}</span>
+            {produtosDestaque.length === 0 ? (
+              <div className="p-6 rounded-xl border border-dashed border-[#CBD5E1] bg-[#F8FAFC] text-center space-y-2">
+                <p className="text-xs font-semibold text-[#1E293B]">
+                  {abaProdutos === 'baixo'
+                    ? 'Nenhum produto com estoque baixo.'
+                    : 'Nenhuma venda registrada para montar o ranking.'}
+                </p>
+                <p className="text-[11px] text-[#64748B]">
+                  {produtosAtivos.length === 0
+                    ? 'Cadastre seus produtos para começar a acompanhar o desempenho.'
+                    : 'Assim que as primeiras vendas forem finalizadas no PDV, o ranking aparecerá aqui.'}
+                </p>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onNavigate && onNavigate(produtosAtivos.length === 0 ? 'produtos' : 'pdv')
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0056B3] text-white text-xs font-bold hover:bg-[#004494] transition"
+                >
+                  {produtosAtivos.length === 0 ? 'Cadastrar produto' : 'Abrir PDV'}
+                </button>
+              </div>
+            ) : (
+              <div className="divide-y divide-[#EDF2F7] text-xs">
+                {produtosDestaque.map((item, idx) => (
+                  <div key={idx} className="py-2.5 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="w-5 h-5 rounded-full bg-[#F4F6F9] text-[#64748B] font-bold text-[11px] flex items-center justify-center shrink-0">
+                        {idx + 1}
+                      </span>
+                      <span className="font-semibold text-[#1E293B] truncate">{item.nome}</span>
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0">
+                      <span className="text-[#64748B] tabular-nums">{item.qtd}</span>
+                      <strong className="font-bold text-[#1E293B] w-24 text-right tabular-nums">
+                        {formatBRL(item.total)}
+                      </strong>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-3 shrink-0">
-                    <span className="text-[#64748B] tabular-nums">{item.qtd}</span>
-                    <strong className="font-bold text-[#1E293B] w-24 text-right tabular-nums">
-                      {formatBRL(item.total)}
-                    </strong>
-                  </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 
-        {/* Card: ATIVIDADES RECENTES */}
+        {/* Card: ATIVIDADES RECENTES (100% REAL) */}
         <div className="althus-card p-5 flex flex-col justify-between">
           <div className="space-y-4">
             <div className="flex items-center justify-between">
@@ -1016,80 +1215,50 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 onClick={() => onNavigate && onNavigate('pdv')}
                 className="text-xs font-semibold text-[#0056B3] hover:underline"
               >
-                Ver todas
+                Abrir PDV
               </button>
             </div>
 
-            <div className="divide-y divide-[#EDF2F7] text-xs">
-              <div className="py-2.5 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <div className="w-8 h-8 rounded-lg bg-[#D1FAE5] text-[#047857] flex items-center justify-center shrink-0">
-                    <ShoppingCart className="w-4 h-4" strokeWidth={1.8} />
-                  </div>
-                  <div>
-                    <div className="font-bold text-[#1E293B]">Venda realizada</div>
-                    <div className="text-[11px] text-[#64748B]">PDV - Venda #1587</div>
-                  </div>
-                </div>
-                <span className="text-[11px] text-[#64748B] shrink-0">Hoje 14:32</span>
+            {atividadesRecentes.length === 0 ? (
+              <div className="p-6 rounded-xl border border-dashed border-[#CBD5E1] bg-[#F8FAFC] text-center space-y-2">
+                <p className="text-xs font-semibold text-[#1E293B]">
+                  Nenhuma movimentação registrada ainda
+                </p>
+                <p className="text-[11px] text-[#64748B]">
+                  Suas vendas realizadas e novos produtos cadastrados aparecerão automaticamente
+                  nesta linha do tempo.
+                </p>
               </div>
-
-              <div className="py-2.5 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <div className="w-8 h-8 rounded-lg bg-[#DBEAFE] text-[#0056B3] flex items-center justify-center shrink-0">
-                    <Package className="w-4 h-4" strokeWidth={1.8} />
-                  </div>
-                  <div>
-                    <div className="font-bold text-[#1E293B]">Entrada de mercadoria</div>
-                    <div className="text-[11px] text-[#64748B]">
-                      Nota Fiscal #98765 - Fornecedor Distribuidora
+            ) : (
+              <div className="divide-y divide-[#EDF2F7] text-xs">
+                {atividadesRecentes.map((item) => (
+                  <div key={item.id} className="py-2.5 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div
+                        className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                          item.tipo === 'venda'
+                            ? 'bg-[#D1FAE5] text-[#047857]'
+                            : 'bg-[#DBEAFE] text-[#0056B3]'
+                        }`}
+                      >
+                        {item.tipo === 'venda' ? (
+                          <ShoppingCart className="w-4 h-4" strokeWidth={1.8} />
+                        ) : (
+                          <PlusSquare className="w-4 h-4" strokeWidth={1.8} />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="font-bold text-[#1E293B]">{item.titulo}</div>
+                        <div className="text-[11px] text-[#64748B] truncate">{item.detalhe}</div>
+                      </div>
                     </div>
+                    <span className="text-[11px] text-[#64748B] shrink-0 tabular-nums">
+                      {formatarDataCurta(item.dataIso)}
+                    </span>
                   </div>
-                </div>
-                <span className="text-[11px] text-[#64748B] shrink-0">Hoje 11:25</span>
+                ))}
               </div>
-
-              <div className="py-2.5 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <div className="w-8 h-8 rounded-lg bg-[#FEF3C7] text-[#B45309] flex items-center justify-center shrink-0">
-                    <FileText className="w-4 h-4" strokeWidth={1.8} />
-                  </div>
-                  <div>
-                    <div className="font-bold text-[#1E293B]">Estoque ajustado</div>
-                    <div className="text-[11px] text-[#64748B]">Conferência física - 12 itens</div>
-                  </div>
-                </div>
-                <span className="text-[11px] text-[#64748B] shrink-0">Hoje 10:18</span>
-              </div>
-
-              <div className="py-2.5 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <div className="w-8 h-8 rounded-lg bg-[#DBEAFE] text-[#0056B3] flex items-center justify-center shrink-0">
-                    <PlusSquare className="w-4 h-4" strokeWidth={1.8} />
-                  </div>
-                  <div>
-                    <div className="font-bold text-[#1E293B]">Novo produto cadastrado</div>
-                    <div className="text-[11px] text-[#64748B]">Camiseta Polo Básica</div>
-                  </div>
-                </div>
-                <span className="text-[11px] text-[#64748B] shrink-0">Hoje 09:45</span>
-              </div>
-
-              <div className="py-2.5 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <div className="w-8 h-8 rounded-lg bg-[#D1FAE5] text-[#047857] flex items-center justify-center shrink-0">
-                    <CheckCircle2 className="w-4 h-4" strokeWidth={1.8} />
-                  </div>
-                  <div>
-                    <div className="font-bold text-[#1E293B]">Pagamento recebido</div>
-                    <div className="text-[11px] text-[#64748B]">
-                      Cliente Mariano Alencar - R$ 60,00
-                    </div>
-                  </div>
-                </div>
-                <span className="text-[11px] text-[#64748B] shrink-0">Hoje 09:02</span>
-              </div>
-            </div>
+            )}
           </div>
         </div>
       </section>

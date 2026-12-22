@@ -6,11 +6,13 @@ import {
   Archive,
   Plus,
 } from 'lucide-react';
-import { ProdutoDTO, UserRole, formatBRL } from '@althus/shared';
+import { ProdutoDTO, VendaDTO, UserRole, formatBRL, roundCurrency } from '@althus/shared';
 import { IndicatorExplainer } from '../../components/IndicatorExplainer';
 
 export interface ProdutosViewProps {
   produtos: ProdutoDTO[];
+  vendas?: VendaDTO[];
+  coberturaDias?: number;
   role: UserRole;
   onRequestSafeguard: (produtoId: string, produtoNome: string) => void;
   onReporEstoque?: (produtoId: string, quantidadeAdicional: number) => void;
@@ -19,6 +21,8 @@ export interface ProdutosViewProps {
 
 export const ProdutosView: React.FC<ProdutosViewProps> = ({
   produtos,
+  vendas = [],
+  coberturaDias = 0,
   role,
   onRequestSafeguard,
   onReporEstoque,
@@ -32,20 +36,44 @@ export const ProdutosView: React.FC<ProdutosViewProps> = ({
   );
 
   const valorEstoqueTotal = useMemo(() => {
-    const soma = produtosAtivos.reduce((acc, p) => acc + p.estoqueAtual * p.custoUnitario, 0);
-    return soma > 0 ? soma : 245680.0;
+    const soma = produtosAtivos.reduce(
+      (acc, p) => roundCurrency(acc + p.estoqueAtual * p.custoUnitario),
+      0
+    );
+    return soma;
   }, [produtosAtivos]);
 
   const produtosBaixoCount = useMemo(() => {
     return produtosAtivos.filter((p) => p.estoqueAtual <= p.estoqueMinimo).length;
   }, [produtosAtivos]);
 
+  const produtosSemGiro = useMemo(() => {
+    const limite60Dias = Date.now() - 60 * 24 * 60 * 60 * 1000;
+    const vendidosRecente = new Set<string>();
+    for (const v of vendas) {
+      if (v.deletedAt || v.status !== 'CONFIRMADA') continue;
+      if (new Date(v.dataHoraVenda).getTime() >= limite60Dias) {
+        for (const item of v.itens || []) {
+          vendidosRecente.add(item.produtoId);
+        }
+      }
+    }
+    return produtosAtivos.filter((p) => {
+      if (p.estoqueAtual <= 0) return false;
+      const criadoEm = p.createdAt ? new Date(p.createdAt).getTime() : Date.now();
+      return criadoEm < limite60Dias && !vendidosRecente.has(p.id);
+    });
+  }, [produtosAtivos, vendas]);
+
   const listaExibida = useMemo(() => {
     if (filtroStatus === 'baixo') {
       return produtosAtivos.filter((p) => p.estoqueAtual <= p.estoqueMinimo);
     }
+    if (filtroStatus === 'semGiro') {
+      return produtosSemGiro;
+    }
     return produtosAtivos;
-  }, [produtosAtivos, filtroStatus]);
+  }, [produtosAtivos, produtosSemGiro, filtroStatus]);
 
   const handleRepor = (p: ProdutoDTO) => {
     const qtdStr = prompt(
@@ -65,27 +93,31 @@ export const ProdutosView: React.FC<ProdutosViewProps> = ({
 
   const handleCriarProduto = () => {
     const nome = prompt('Nome do novo produto:');
-    if (!nome) return;
-    const categoria = prompt('Categoria (ex: Mercearia, Vestuário, Bebidas):', 'Mercearia') || 'Geral';
-    const precoStr = prompt('Preço de venda (R$):', '39.90') || '39.90';
-    const custoStr = prompt('Custo de compra unitário (R$):', '20.00') || '20.00';
-    const estoqueStr = prompt('Quantidade inicial em estoque:', '15') || '15';
+    if (!nome || !nome.trim()) return;
+    const categoria = prompt('Categoria (ex: Vestuário, Mercearia, Bebidas):', '') || 'Geral';
+    const precoStr = prompt('Preço de venda (R$):', '') || '0';
+    const custoStr = prompt('Custo de compra unitário (R$):', '') || '0';
+    const estoqueStr = prompt('Quantidade inicial em estoque:', '') || '0';
+
+    const precoVenda = Math.max(0, roundCurrency(parseFloat(precoStr.replace(',', '.')) || 0));
+    const custoUnitario = Math.max(0, roundCurrency(parseFloat(custoStr.replace(',', '.')) || 0));
+    const estoqueAtual = Math.max(0, roundCurrency(parseFloat(estoqueStr.replace(',', '.')) || 0));
 
     if (onNovoProduto) {
       onNovoProduto({
-        empresaId: 'demo',
-        nome,
-        categoria,
+        empresaId: '',
+        nome: nome.trim(),
+        categoria: categoria.trim() || 'Geral',
         unidade: 'un',
-        custoUnitario: parseFloat(custoStr.replace(',', '.')) || 20,
-        precoVenda: parseFloat(precoStr.replace(',', '.')) || 39.9,
-        estoqueAtual: parseFloat(estoqueStr.replace(',', '.')) || 15,
+        custoUnitario,
+        precoVenda,
+        estoqueAtual,
         estoqueMinimo: 5,
         ativo: true,
         possuiVariacoes: false,
       });
     } else {
-      alert(`Produto "${nome}" cadastrado com sucesso!`);
+      alert(`Produto "${nome.trim()}" cadastrado com sucesso!`);
     }
   };
 
@@ -156,7 +188,9 @@ export const ProdutosView: React.FC<ProdutosViewProps> = ({
                 comoCalculado="Contagem de produtos com saldo positivo em estoque que não tiveram venda registrada nos últimos 60 dias."
               />
             </div>
-            <div className="text-2xl font-extrabold text-[#1E293B] mt-0.5">18 itens</div>
+            <div className="text-2xl font-extrabold text-[#1E293B] mt-0.5">
+              {produtosSemGiro.length} {produtosSemGiro.length === 1 ? 'item' : 'itens'}
+            </div>
           </div>
         </div>
 
@@ -176,7 +210,9 @@ export const ProdutosView: React.FC<ProdutosViewProps> = ({
                 comoCalculado="Total de Unidades em Estoque ÷ Média de Unidades Vendidas por Dia nos últimos 30 dias."
               />
             </div>
-            <div className="text-2xl font-extrabold text-[#1E293B] mt-0.5">32 dias</div>
+            <div className="text-2xl font-extrabold text-[#1E293B] mt-0.5">
+              {Math.round(coberturaDias)} {Math.round(coberturaDias) === 1 ? 'dia' : 'dias'}
+            </div>
           </div>
         </div>
       </section>

@@ -25,28 +25,60 @@ export const DreView: React.FC<DreViewProps> = ({ vendas, despesas, onNavigate }
   const [aliquotaImpostoLucro, setAliquotaImpostoLucro] = useState<number>(0);
   const [mostrarAjustes, setMostrarAjustes] = useState<boolean>(false);
 
-  // Simula vendas e despesas do período anterior para comparação
+  // Filtra vendas e despesas reais do período atual vs período anterior real (sem simulação)
   const relatorioDre = useMemo(() => {
-    const vendasAnt = vendas.map((v) => ({
-      ...v,
-      valorBruto: Number((v.valorBruto * 0.88).toFixed(2)),
-      valorLiquido: Number((v.valorLiquido * 0.88).toFixed(2)),
-    }));
-    const despesasAnt = despesas.map((d) => ({
-      ...d,
-      valor: Number((d.valor * 0.94).toFixed(2)),
-    }));
+    const agora = new Date();
+    const ano = agora.getFullYear();
+    const mes = agora.getMonth();
+
+    let inicioAtual: Date;
+    let inicioAnterior: Date;
+    let fimAnterior: Date;
+
+    if (periodo === 'TRIMESTRE') {
+      inicioAtual = new Date(ano, mes - 2, 1);
+      inicioAnterior = new Date(ano, mes - 5, 1);
+      fimAnterior = new Date(ano, mes - 2, 0, 23, 59, 59, 999);
+    } else if (periodo === 'ANO') {
+      inicioAtual = new Date(ano, 0, 1);
+      inicioAnterior = new Date(ano - 1, 0, 1);
+      fimAnterior = new Date(ano - 1, 11, 31, 23, 59, 59, 999);
+    } else {
+      inicioAtual = new Date(ano, mes, 1);
+      inicioAnterior = new Date(ano, mes - 1, 1);
+      fimAnterior = new Date(ano, mes, 0, 23, 59, 59, 999);
+    }
+
+    const estaNoIntervalo = (dataStr: string | undefined, ini: Date, fim?: Date) => {
+      if (!dataStr) return false;
+      const t = new Date(dataStr).getTime();
+      if (Number.isNaN(t)) return false;
+      if (t < ini.getTime()) return false;
+      if (fim && t > fim.getTime()) return false;
+      return true;
+    };
+
+    const vendasAtual = vendas.filter((v) => estaNoIntervalo(v.dataHoraVenda, inicioAtual));
+    const vendasAnt = vendas.filter((v) =>
+      estaNoIntervalo(v.dataHoraVenda, inicioAnterior, fimAnterior)
+    );
+    const despesasAtual = despesas.filter((d) =>
+      estaNoIntervalo(d.dataPagamento || d.dataVencimento, inicioAtual)
+    );
+    const despesasAnt = despesas.filter((d) =>
+      estaNoIntervalo(d.dataPagamento || d.dataVencimento, inicioAnterior, fimAnterior)
+    );
 
     return calcularDreGerencial({
-      vendasAtual: vendas,
-      despesasAtual: despesas,
+      vendasAtual,
+      despesasAtual,
       vendasAnterior: vendasAnt,
       despesasAnterior: despesasAnt,
       depreciacaoMensal: depreciacaoMensal || undefined,
       jurosMensais: jurosMensais || undefined,
       aliquotaImpostoLucro: aliquotaImpostoLucro || undefined,
     });
-  }, [vendas, despesas, depreciacaoMensal, jurosMensais, aliquotaImpostoLucro]);
+  }, [vendas, despesas, periodo, depreciacaoMensal, jurosMensais, aliquotaImpostoLucro]);
 
   const linhasAssumidas = relatorioDre.linhas.filter((l) => l.estado === 'ASSUMIDO');
 

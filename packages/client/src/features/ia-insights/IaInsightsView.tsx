@@ -150,12 +150,12 @@ export const IaInsightsView: React.FC<IaInsightsViewProps> = ({ onNavigate }) =>
             </div>
 
             <h4 className="text-base font-bold text-[#1E293B] leading-snug">
-              Reponha 5 produtos antes de perder vendas
+              Alertas inteligentes de reposição de estoque
             </h4>
 
             <p className="text-[13px] text-[#64748B] leading-5">
-              Arroz Nobre Tipo 1 (5kg) e Camiseta Polo Básica estão com estoque baixo, e ambos
-              estão entre os itens mais vendidos do mês na sua loja.
+              Identificará automaticamente os itens mais vendidos que estão próximos de zerar na
+              prateleira para evitar perda de vendas.
             </p>
           </div>
 
@@ -188,12 +188,12 @@ export const IaInsightsView: React.FC<IaInsightsViewProps> = ({ onNavigate }) =>
             </div>
 
             <h4 className="text-base font-bold text-[#1E293B] leading-snug">
-              R$ 4.250,00 parados em 18 itens sem giro
+              Detecção de capital parado em estoque sem giro
             </h4>
 
             <p className="text-[13px] text-[#64748B] leading-5">
-              Há mais de 60 dias sem saída. Considere uma promoção ou um kit com os produtos mais
-              vendidos para liberar dinheiro no caixa.
+              Sinalizará mercadorias há mais de 60 dias sem saída, sugerindo promoções ou kits com
+              os itens de maior giro para liberar dinheiro no caixa.
             </p>
           </div>
 
@@ -226,12 +226,12 @@ export const IaInsightsView: React.FC<IaInsightsViewProps> = ({ onNavigate }) =>
             </div>
 
             <h4 className="text-base font-bold text-[#1E293B] leading-snug">
-              O custo das mercadorias subiu 9%
+              Monitoramento de variação no custo de compras
             </h4>
 
             <p className="text-[13px] text-[#64748B] leading-5">
-              A margem de lucro ainda está em 20,2%, acima da meta de 18,0%. Compare fornecedores
-              antes da próxima compra para proteger essa folga.
+              Avisará quando o custo de reposição de um fornecedor subir e mostrar o impacto direto
+              na sua margem de lucro antes da próxima compra.
             </p>
           </div>
 
@@ -264,12 +264,12 @@ export const IaInsightsView: React.FC<IaInsightsViewProps> = ({ onNavigate }) =>
             </div>
 
             <h4 className="text-base font-bold text-[#1E293B] leading-snug">
-              Faltam R$ 6.250,00 para a meta de receita
+              Projeção automática de metas do mês
             </h4>
 
             <p className="text-[13px] text-[#64748B] leading-5">
-              Você está em 89% da meta de R$ 55.000,00. Manter a receita média diária atual pode
-              garantir o fechamento do mês no azul.
+              Comparará o ritmo diário real de vendas com a meta configurada pela loja, indicando o
+              quanto falta para fechar o mês no azul.
             </p>
           </div>
 

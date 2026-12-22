@@ -11,7 +11,7 @@ export const NfeView: React.FC<NfeViewProps> = ({ onSimularXml }) => {
       onSimularXml();
     } else {
       alert(
-        'Nota Fiscal lida com sucesso! 2 produtos identificados no catálogo (Camiseta Polo e Arroz 5kg), quantidades somadas ao estoque e conta a pagar agendada para 25 dias.'
+        'Selecione um arquivo .xml de NF-e válido enviado pelo seu fornecedor para importar os itens.'
       );
     }
   };

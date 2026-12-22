@@ -211,9 +211,9 @@ export function Navigation({
   onCloseMobile,
   collapsed = false,
   onToggleCollapsed,
-  nomeEmpresa = 'Loja Exemplo LTDA',
+  nomeEmpresa = 'Minha Empresa',
   ramoEmpresa = 'Comércio / Produtos',
-  nomeUsuario = 'João Silva',
+  nomeUsuario = 'Gestor',
   onVoltarOnboarding,
 }: NavigationProps) {
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({

@@ -11,13 +11,9 @@ export const MetasPlanoAcaoView: React.FC<MetasPlanoAcaoViewProps> = ({
   featureFlagAtiva,
   onToggleFeatureFlag,
 }) => {
-  const [metaFaturamento, setMetaFaturamento] = useState(55000);
-  const [metaLucro, setMetaLucro] = useState(10000);
-  const [acoes, setAcoes] = useState([
-    { id: '1', texto: 'Criar combo promocional para os 5 itens parados há mais de 60 dias', concluida: true },
-    { id: '2', texto: 'Renegociar prazo de entrega e desconto à vista com fornecedor principal', concluida: false },
-    { id: '3', texto: 'Revisar preços na Calculadora de Precificação para manter margem de 20%', concluida: false },
-  ]);
+  const [metaFaturamento, setMetaFaturamento] = useState(0);
+  const [metaLucro, setMetaLucro] = useState(0);
+  const [acoes, setAcoes] = useState<Array<{ id: string; texto: string; concluida: boolean }>>([]);
   const [novaAcao, setNovaAcao] = useState('');
 
   // V-10: Quando a feature flag estiver desligada, exibe a tela "Em breve" com título, texto curto e ilustração simples, sem dados
@@ -99,7 +95,7 @@ export const MetasPlanoAcaoView: React.FC<MetasPlanoAcaoViewProps> = ({
           </div>
           <input
             type="range"
-            min="10000"
+            min="0"
             max="200000"
             step="1000"
             value={metaFaturamento}
@@ -117,7 +113,7 @@ export const MetasPlanoAcaoView: React.FC<MetasPlanoAcaoViewProps> = ({
           </div>
           <input
             type="range"
-            min="2000"
+            min="0"
             max="50000"
             step="500"
             value={metaLucro}

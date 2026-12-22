@@ -91,7 +91,7 @@ export const PdvView: React.FC<PdvViewProps> = ({
   clientes = [],
   onCadastrarClienteRapido,
   role = 'DONO',
-  nomeEmpresa = 'Loja Exemplo LTDA',
+  nomeEmpresa = 'Minha Empresa',
   onNavigate,
 }) => {
   // V-04: Duas abas dentro de PDV: "Venda" e "Relatório de vendas"
