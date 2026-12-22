@@ -64,6 +64,8 @@ export interface PdvViewProps {
   onCadastrarClienteRapido?: (novoCliente: ClienteDTO) => void;
   role?: UserRole;
   nomeEmpresa?: string;
+  documentoEmpresa?: string;
+  operadorNome?: string;
   onNavigate?: (tab: TabId) => void;
 }
 
@@ -92,6 +94,8 @@ export const PdvView: React.FC<PdvViewProps> = ({
   onCadastrarClienteRapido,
   role = 'DONO',
   nomeEmpresa = 'Minha Empresa',
+  documentoEmpresa,
+  operadorNome,
   onNavigate,
 }) => {
   // V-04: Duas abas dentro de PDV: "Venda" e "Relatório de vendas"
@@ -969,6 +973,8 @@ export const PdvView: React.FC<PdvViewProps> = ({
       <ComprovanteModal
         venda={comprovanteVenda}
         nomeEmpresa={nomeEmpresa}
+        documentoEmpresa={documentoEmpresa}
+        operadorNome={operadorNome}
         clienteNome={(comprovanteVenda as any)?.clienteNome || clientePdvNome || 'Consumidor final'}
         onClose={() => setComprovanteVenda(null)}
       />

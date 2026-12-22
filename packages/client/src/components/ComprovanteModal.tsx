@@ -1,11 +1,17 @@
 import React, { useState } from 'react';
-import { Printer, Download, X, FileText, AlertOctagon } from 'lucide-react';
+import { Printer, Download, X, FileText, AlertOctagon, CheckCircle2 } from 'lucide-react';
 import { VendaDTO, formatBRL } from '@althus/shared';
+import {
+  formatarDocumentoEmpresa,
+  formatarFormaPagamento,
+  gerarPdfComprovanteBlob,
+  imprimirComprovanteHtml,
+} from '../lib/pdfComprovante';
 
 export interface ComprovanteModalProps {
   venda: VendaDTO | null;
   nomeEmpresa: string;
-  cnpjEmpresa?: string;
+  documentoEmpresa?: string;
   clienteNome?: string;
   operadorNome?: string;
   onClose: () => void;
@@ -14,58 +20,50 @@ export interface ComprovanteModalProps {
 export const ComprovanteModal: React.FC<ComprovanteModalProps> = ({
   venda,
   nomeEmpresa,
-  cnpjEmpresa = '12.345.678/0001-90',
+  documentoEmpresa,
   clienteNome,
-  operadorNome = 'Operador de Caixa',
+  operadorNome = 'Gestor',
   onClose,
 }) => {
   const [formato, setFormato] = useState<'80mm' | 'A4'>('80mm');
+  const [statusAcao, setStatusAcao] = useState<string | null>(null);
 
   if (!venda) return null;
 
-  const numeroSeq = String((venda as any).numeroSequencial || venda.id.replace(/\D/g, '').slice(-4) || '0001').padStart(4, '0');
+  const numeroSeq = String(
+    (venda as any).numeroSequencial || venda.id.replace(/\D/g, '').slice(-4) || '0001'
+  ).padStart(4, '0');
   const nomeArquivoPadrao = `comprovante-venda-${numeroSeq}.pdf`;
   const isCancelada = venda.status === 'CANCELADA';
-  const dataFormatada = new Date(venda.dataHoraVenda).toLocaleDateString('pt-BR');
-  const horaFormatada = new Date(venda.dataHoraVenda).toLocaleTimeString('pt-BR', {
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  const docInfo = formatarDocumentoEmpresa(documentoEmpresa);
+  const dataObj = new Date(venda.dataHoraVenda);
+  const dataFormatada = Number.isNaN(dataObj.getTime())
+    ? '—'
+    : dataObj.toLocaleDateString('pt-BR');
+  const horaFormatada = Number.isNaN(dataObj.getTime())
+    ? ''
+    : dataObj.toLocaleTimeString('pt-BR', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+
+  const payloadPdf = {
+    venda,
+    numeroSeq,
+    nomeEmpresa: nomeEmpresa || 'Minha Empresa',
+    documentoEmpresa,
+    clienteNome: clienteNome || 'Consumidor final',
+    operadorNome,
+    formato,
+  };
 
   const handlePrint = () => {
-    window.print();
+    setStatusAcao(null);
+    imprimirComprovanteHtml(payloadPdf);
   };
 
   const handleDownloadComprovante = () => {
-    // Gera um arquivo HTML/PDF pronto para salvar com o nome padronizado comprovante-venda-0001.pdf
-    const conteudoTexto = [
-      `================================================`,
-      `               ${nomeEmpresa.toUpperCase()}`,
-      `           CNPJ: ${cnpjEmpresa}`,
-      `================================================`,
-      isCancelada ? `*** VENDA CANCELADA - SEM EFEITO FINANCEIRO ***` : `         COMPROVANTE DE VENDA #${numeroSeq}`,
-      `Data: ${dataFormatada} às ${horaFormatada}`,
-      `Cliente: ${clienteNome || 'Consumidor final'}`,
-      `Operador: ${operadorNome}`,
-      `------------------------------------------------`,
-      `ITENS DA VENDA:`,
-      ...(venda.itens || []).map(
-        (it) =>
-          `${it.quantidade}x ${it.produtoNome} (${formatBRL(it.precoUnitario)}) = ${formatBRL(
-            it.valorTotal
-          )}`
-      ),
-      `------------------------------------------------`,
-      `Subtotal:        ${formatBRL(venda.valorBruto)}`,
-      `Desconto:        ${formatBRL(venda.valorDesconto)}`,
-      `TOTAL LÍQUIDO:   ${formatBRL(venda.valorLiquido)}`,
-      `Forma Pagamento: ${venda.formaPagamento}`,
-      `================================================`,
-      `   Comprovante de venda. Não é documento fiscal.`,
-      `================================================`,
-    ].join('\n');
-
-    const blob = new Blob([conteudoTexto], { type: 'application/pdf' });
+    const blob = gerarPdfComprovanteBlob(payloadPdf);
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
@@ -73,11 +71,18 @@ export const ComprovanteModal: React.FC<ComprovanteModalProps> = ({
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setStatusAcao(`PDF "${nomeArquivoPadrao}" baixado com sucesso!`);
+    setTimeout(() => setStatusAcao(null), 3500);
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0A1128]/60 backdrop-blur-sm p-4 overflow-y-auto">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0A1128]/60 backdrop-blur-sm p-4 overflow-y-auto"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
       <div
         className={`bg-white rounded-2xl shadow-2xl border border-[#E2E8F0] w-full overflow-hidden transition-all ${
           formato === 'A4' ? 'max-w-2xl' : 'max-w-sm'
@@ -125,11 +130,12 @@ export const ComprovanteModal: React.FC<ComprovanteModalProps> = ({
 
         {/* Corpo do Comprovante (imprimível em 80mm ou A4) */}
         <div
+          id="althus-printable-receipt"
           className={`p-6 space-y-4 text-[#1E293B] ${
             formato === '80mm' ? 'print-receipt-80mm font-mono text-xs' : 'print-receipt-a4 text-sm'
           }`}
         >
-          {/* Faixa CANCELADA quando aplicável (V-05) */}
+          {/* Faixa CANCELADA quando aplicável */}
           {isCancelada && (
             <div className="p-3 rounded-xl bg-[#FEE2E2] border-2 border-[#B91C1C] text-[#B91C1C] text-center font-extrabold uppercase tracking-widest flex items-center justify-center gap-2">
               <AlertOctagon className="w-5 h-5 shrink-0" />
@@ -137,14 +143,19 @@ export const ComprovanteModal: React.FC<ComprovanteModalProps> = ({
             </div>
           )}
 
-          {/* Cabeçalho com Nome e CNPJ da empresa (V-05) */}
+          {/* Cabeçalho com Nome e CPF ou CNPJ real da empresa */}
           <div className="text-center border-b border-dashed border-[#CBD5E1] pb-3 space-y-0.5">
             <h3 className="font-extrabold text-base uppercase tracking-tight text-[#1E293B]">
-              {nomeEmpresa}
+              {nomeEmpresa || 'Minha Empresa'}
             </h3>
-            <p className="text-xs text-[#64748B] font-semibold">CNPJ: {cnpjEmpresa}</p>
+            {docInfo && (
+              <p className="text-xs text-[#64748B] font-semibold">
+                {docInfo.rotulo}: {docInfo.valor}
+              </p>
+            )}
             <p className="text-[11px] text-[#64748B]">
-              Venda #{numeroSeq} · {dataFormatada} às {horaFormatada}
+              Venda #{numeroSeq} · {dataFormatada}
+              {horaFormatada ? ` às ${horaFormatada}` : ''}
             </p>
           </div>
 
@@ -208,17 +219,29 @@ export const ComprovanteModal: React.FC<ComprovanteModalProps> = ({
             </div>
             <div className="flex justify-between text-xs text-[#64748B] pt-0.5">
               <span>Forma de pagamento</span>
-              <strong className="text-[#1E293B]">{venda.formaPagamento}</strong>
+              <strong className="text-[#1E293B]">
+                {formatarFormaPagamento(venda.formaPagamento)}
+              </strong>
             </div>
           </div>
 
-          {/* Aviso destacado obrigatório no rodapé (V-05) */}
+          {/* Aviso destacado obrigatório no rodapé */}
           <div className="p-3 rounded-xl bg-[#FEF3C7] border border-[#F59E0B] text-center">
             <p className="text-xs font-extrabold text-[#92400E] uppercase tracking-wide">
               Comprovante de venda. Não é documento fiscal.
             </p>
           </div>
         </div>
+
+        {/* Feedback de download */}
+        {statusAcao && (
+          <div className="no-print px-6 pb-2">
+            <div className="p-2.5 rounded-xl bg-[#D1FAE5] text-[#047857] text-xs font-bold flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>{statusAcao}</span>
+            </div>
+          </div>
+        )}
 
         {/* Botões de ação (não impressos) */}
         <div className="no-print px-6 pb-6 pt-2 flex flex-wrap items-center gap-2.5">
@@ -229,7 +252,7 @@ export const ComprovanteModal: React.FC<ComprovanteModalProps> = ({
             title={`Salvar como ${nomeArquivoPadrao}`}
           >
             <Download className="w-4 h-4 text-[#0056B3]" />
-            <span>Baixar comprovante</span>
+            <span>Baixar PDF</span>
           </button>
 
           <button
@@ -245,4 +268,3 @@ export const ComprovanteModal: React.FC<ComprovanteModalProps> = ({
     </div>
   );
 };
-

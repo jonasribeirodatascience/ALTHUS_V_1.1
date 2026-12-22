@@ -625,6 +625,8 @@ export default function App() {
                     }}
                     role={role}
                     nomeEmpresa={dadosEmpresa.nomeFantasia}
+                    documentoEmpresa={dadosEmpresa.cnpj}
+                    operadorNome={usuario.nome}
                     onNavigate={setActiveTab}
                   />
                 )}
