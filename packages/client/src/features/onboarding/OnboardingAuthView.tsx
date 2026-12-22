@@ -55,19 +55,28 @@ const RAMOS_VAREJO = [
   'Papelaria, Presentes e Utilidades',
 ];
 
+function formatCpfCnpj(raw: string): string {
+  const digits = raw.replace(/\D/g, '').slice(0, 14);
+  if (digits.length <= 11) {
+    // Máscara de CPF: 000.000.000-00
+    if (digits.length <= 3) return digits;
+    if (digits.length <= 6) return `${digits.slice(0, 3)}.${digits.slice(3)}`;
+    if (digits.length <= 9) return `${digits.slice(0, 3)}.${digits.slice(3, 6)}.${digits.slice(6)}`;
+    return `${digits.slice(0, 3)}.${digits.slice(3, 6)}.${digits.slice(6, 9)}-${digits.slice(9, 11)}`;
+  }
+  // Máscara de CNPJ: 00.000.000/0000-00
+  if (digits.length <= 12) {
+    return `${digits.slice(0, 2)}.${digits.slice(2, 5)}.${digits.slice(5, 8)}/${digits.slice(8)}`;
+  }
+  return `${digits.slice(0, 2)}.${digits.slice(2, 5)}.${digits.slice(5, 8)}/${digits.slice(8, 12)}-${digits.slice(12, 14)}`;
+}
+
 function formatEmpresaIdentificador(raw: string): string {
   const trimmed = raw.trim();
   if (/^[A-Za-z]/.test(trimmed)) {
     return trimmed.toUpperCase().slice(0, 14);
   }
-  const digits = trimmed.replace(/\D/g, '').slice(0, 14);
-  if (digits.length <= 2) return digits;
-  if (digits.length <= 5) return `${digits.slice(0, 2)}.${digits.slice(2)}`;
-  if (digits.length <= 8) return `${digits.slice(0, 2)}.${digits.slice(2, 5)}.${digits.slice(5)}`;
-  if (digits.length <= 12) {
-    return `${digits.slice(0, 2)}.${digits.slice(2, 5)}.${digits.slice(5, 8)}/${digits.slice(8)}`;
-  }
-  return `${digits.slice(0, 2)}.${digits.slice(2, 5)}.${digits.slice(5, 8)}/${digits.slice(8, 12)}-${digits.slice(12, 14)}`;
+  return formatCpfCnpj(trimmed);
 }
 
 export const OnboardingAuthView: React.FC<OnboardingAuthViewProps> = ({ onAutenticado }) => {
@@ -743,17 +752,24 @@ export const OnboardingAuthView: React.FC<OnboardingAuthViewProps> = ({ onAutent
 
                 <div>
                   <label htmlFor="cad-cnpj" className="block text-xs font-semibold text-[#1E293B] mb-1">
-                    CNPJ ou CPF *
+                    CPF ou CNPJ *
                   </label>
                   <input
                     id="cad-cnpj"
                     type="text"
+                    inputMode="numeric"
                     required
-                    placeholder="00.000.000/0001-00"
+                    maxLength={18}
+                    placeholder="CPF (000.000.000-00) ou CNPJ"
                     value={documento}
-                    onChange={(e) => setDocumento(formatEmpresaIdentificador(e.target.value))}
+                    onChange={(e) => setDocumento(formatCpfCnpj(e.target.value))}
                     className="w-full px-3.5 py-2 min-h-[42px] border border-[#E2E8F0] rounded-lg text-sm tabular-nums"
                   />
+                  <span className="text-[11px] text-[#64748B] mt-1 block">
+                    {cleanDocument(documento).length > 11
+                      ? `CNPJ (${cleanDocument(documento).length}/14 dígitos)`
+                      : `CPF (${cleanDocument(documento).length}/11) ou CNPJ (14 dígitos)`}
+                  </span>
                 </div>
 
                 <div className="grid grid-cols-3 gap-2">
