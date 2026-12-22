@@ -10,6 +10,20 @@
 import { DespesaDTO, roundCurrency, validarValorDespesa } from '@althus/shared';
 import { withTenantContext } from '../supabase.js';
 
+/** Converte com segurança colunas DATE do PostgreSQL (Date ou string) para YYYY-MM-DD */
+function toIsoDateString(val: unknown): string {
+  if (!val) return '';
+  if (val instanceof Date) {
+    return Number.isNaN(val.getTime()) ? '' : val.toISOString().substring(0, 10);
+  }
+  const str = String(val).trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(str)) {
+    return str.substring(0, 10);
+  }
+  const parsed = new Date(str);
+  return Number.isNaN(parsed.getTime()) ? '' : parsed.toISOString().substring(0, 10);
+}
+
 export class DespesasRepository {
   /**
    * Lista despesas ativas da empresa respeitando RLS na fonte
@@ -42,9 +56,9 @@ export class DespesasRepository {
         tipo: row.tipo,
         categoria: row.categoria,
         valor: roundCurrency(Number(row.valor)),
-        dataCompetencia: String(row.data_competencia).substring(0, 10),
-        dataVencimento: String(row.data_vencimento).substring(0, 10),
-        dataPagamento: row.data_pagamento ? String(row.data_pagamento).substring(0, 10) : undefined,
+        dataCompetencia: toIsoDateString(row.data_competencia),
+        dataVencimento: toIsoDateString(row.data_vencimento),
+        dataPagamento: row.data_pagamento ? toIsoDateString(row.data_pagamento) : undefined,
         status: row.status,
         createdAt: new Date(row.created_at).toISOString(),
       }));
@@ -94,9 +108,9 @@ export class DespesasRepository {
         tipo: data.tipo,
         categoria: data.categoria,
         valor: roundCurrency(Number(data.valor)),
-        dataCompetencia: String(data.data_competencia).substring(0, 10),
-        dataVencimento: String(data.data_vencimento).substring(0, 10),
-        dataPagamento: data.data_pagamento ? String(data.data_pagamento).substring(0, 10) : undefined,
+        dataCompetencia: toIsoDateString(data.data_competencia),
+        dataVencimento: toIsoDateString(data.data_vencimento),
+        dataPagamento: data.data_pagamento ? toIsoDateString(data.data_pagamento) : undefined,
         status: data.status,
         createdAt: new Date(data.created_at).toISOString(),
       };
@@ -143,9 +157,9 @@ export class DespesasRepository {
         tipo: data.tipo,
         categoria: data.categoria,
         valor: roundCurrency(Number(data.valor)),
-        dataCompetencia: String(data.data_competencia).substring(0, 10),
-        dataVencimento: String(data.data_vencimento).substring(0, 10),
-        dataPagamento: data.data_pagamento ? String(data.data_pagamento).substring(0, 10) : undefined,
+        dataCompetencia: toIsoDateString(data.data_competencia),
+        dataVencimento: toIsoDateString(data.data_vencimento),
+        dataPagamento: data.data_pagamento ? toIsoDateString(data.data_pagamento) : undefined,
         status: data.status,
         createdAt: new Date(data.created_at).toISOString(),
       };

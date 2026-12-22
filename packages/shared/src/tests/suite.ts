@@ -537,6 +537,31 @@ assert(
   { esperado: 12, obtido: evol12.meses.length }
 );
 
+// Regressão: despesa no dia 1 com período ISO em UTC-3 (T03:00:00.000Z) entra no Ponto de Equilíbrio e Evolução
+const indDia1 = calcularIndicadores({
+  vendas: vendasMock,
+  despesas: [
+    {
+      ...despesasMock[0],
+      dataCompetencia: '2026-10-01',
+      dataVencimento: '2026-10-01',
+    },
+  ],
+  produtos: produtosMock,
+  saldoInicialCaixa: 200,
+  diasFuncionamentoMes: 26,
+  periodoInicio: '2026-10-01T03:00:00.000Z',
+  periodoFim: '2026-10-31T23:59:59.000Z',
+});
+assert(
+  'Regressão: Despesa no dia 1 com fuso UTC-3 reflete nas Despesas Fixas (R$ 1.000) e Ponto de Equilíbrio (R$ 2.500)',
+  indDia1.despesasFixas.valor === 1000.00 && indDia1.pontoEquilibrioMensal.valor === 2500.00,
+  {
+    esperado: { fixas: 1000, pe: 2500 },
+    obtido: { fixas: indDia1.despesasFixas.valor, pe: indDia1.pontoEquilibrioMensal.valor },
+  }
+);
+
 // V-13: DRE Gerencial
 const dre = calcularDreGerencial({
   vendasAtual: vendasMock,

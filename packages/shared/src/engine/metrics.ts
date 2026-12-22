@@ -31,6 +31,20 @@ function round2(val: Decimal | number): number {
   return new Decimal(val).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toNumber();
 }
 
+/** Normaliza qualquer formato de data (YYYY-MM-DD, ISO completo ou Date) para YYYY-MM-DD */
+function normalizarDataYmd(val?: string | Date): string {
+  if (!val) return '';
+  if (val instanceof Date) {
+    return Number.isNaN(val.getTime()) ? '' : val.toISOString().substring(0, 10);
+  }
+  const str = String(val).trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(str)) {
+    return str.substring(0, 10);
+  }
+  const parsed = new Date(str);
+  return Number.isNaN(parsed.getTime()) ? '' : parsed.toISOString().substring(0, 10);
+}
+
 export interface DadosCalculoIndicadores {
   vendas: VendaDTO[];
   despesas: DespesaDTO[];
@@ -62,10 +76,16 @@ export function calcularIndicadores(dados: DadosCalculoIndicadores): RelatorioIn
     periodoFim,
   } = dados;
 
-  // Filtrar vendas confirmadas do período
-  const vendasConfirmadas = vendas.filter(
-    (v) => v.status === 'CONFIRMADA' && v.dataHoraVenda >= periodoInicio && v.dataHoraVenda <= periodoFim
-  );
+  const inicioYmd = normalizarDataYmd(periodoInicio);
+  const fimYmd = normalizarDataYmd(periodoFim);
+
+  // Filtrar vendas confirmadas do período (compara data YYYY-MM-DD para evitar divergência de fuso/dia 1)
+  const vendasConfirmadas = vendas.filter((v) => {
+    if (v.deletedAt || v.status !== 'CONFIRMADA') return false;
+    const vendaYmd = normalizarDataYmd(v.dataHoraVenda);
+    if (!vendaYmd) return false;
+    return vendaYmd >= inicioYmd && vendaYmd <= fimYmd;
+  });
 
   // 1. Faturamento e Vendas — acumuladores Decimal para evitar erro de ponto flutuante
   const numeroVendas = vendasConfirmadas.length;
@@ -147,7 +167,9 @@ export function calcularIndicadores(dados: DadosCalculoIndicadores): RelatorioIn
   let comprasMercadoriaTotalD = new Decimal(0);
 
   for (const d of despesas) {
-    if (d.dataCompetencia >= periodoInicio && d.dataCompetencia <= periodoFim) {
+    if (d.deletedAt) continue;
+    const compYmd = normalizarDataYmd(d.dataCompetencia || d.dataVencimento);
+    if (compYmd && compYmd >= inicioYmd && compYmd <= fimYmd) {
       if (d.categoria === 'MERCADORIA') {
         comprasMercadoriaTotalD = comprasMercadoriaTotalD.plus(d.valor);
       } else if (d.categoria === 'RETIRADA_DONO') {
@@ -303,12 +325,15 @@ export function calcularIndicadores(dados: DadosCalculoIndicadores): RelatorioIn
     .substring(0, 10);
 
   for (const d of despesas) {
+    if (d.deletedAt) continue;
     if (d.status === 'PAGA' && d.dataPagamento) {
-      if (d.dataPagamento >= periodoInicio && d.dataPagamento <= periodoFim) {
+      const pagYmd = normalizarDataYmd(d.dataPagamento);
+      if (pagYmd && pagYmd >= inicioYmd && pagYmd <= fimYmd) {
         fluxoSaidasD = fluxoSaidasD.plus(d.valor);
       }
     } else if (d.status === 'PENDENTE') {
-      if (d.dataVencimento >= hoje && d.dataVencimento <= dataLimite7Dias) {
+      const vencYmd = normalizarDataYmd(d.dataVencimento);
+      if (vencYmd && vencYmd >= hoje && vencYmd <= dataLimite7Dias) {
         vencimentos7DiasD = vencimentos7DiasD.plus(d.valor);
       }
     }
@@ -618,7 +643,8 @@ export function calcularEvolucaoDespesas12Meses(
     for (const d of despesas) {
       if (d.deletedAt) continue;
       if (d.categoria === 'MERCADORIA' || d.categoria === 'RETIRADA_DONO') continue;
-      if (d.dataCompetencia && d.dataCompetencia.startsWith(competencia)) {
+      const compYmd = normalizarDataYmd(d.dataCompetencia || d.dataVencimento);
+      if (compYmd && compYmd.startsWith(competencia)) {
         if (d.tipo === 'FIXA') {
           fixasD = fixasD.plus(d.valor);
         } else if (d.tipo === 'VARIAVEL') {

@@ -23,7 +23,15 @@ import {
 import { IndicatorExplainer } from '../../components/IndicatorExplainer';
 import { MetricValue } from '../../components/MetricValue';
 import { MissingDataAlert } from '../../components/MissingDataAlert';
+import { NumericInput } from '../../components/NumericInput';
 import { TabId } from '../../components/Navigation';
+
+function dataLocalYmd(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+    d.getDate()
+  ).padStart(2, '0')}`;
+}
 
 export interface DespesasViewProps {
   despesas: DespesaDTO[];
@@ -63,10 +71,8 @@ export const DespesasView: React.FC<DespesasViewProps> = ({
   const [descricao, setDescricao] = useState('');
   const [tipo, setTipo] = useState<TipoDespesa>('FIXA');
   const [categoria, setCategoria] = useState<CategoriaDespesa>('ALUGUEL');
-  const [valor, setValor] = useState('');
-  const [dataVencimento, setDataVencimento] = useState(
-    new Date().toISOString().substring(0, 10)
-  );
+  const [valor, setValor] = useState<number | undefined>(undefined);
+  const [dataVencimento, setDataVencimento] = useState(dataLocalYmd());
   const [status, setStatus] = useState<'PENDENTE' | 'PAGA'>('PENDENTE');
   const [erroDescricao, setErroDescricao] = useState<string | null>(null);
   const [erroValor, setErroValor] = useState<string | null>(null);
@@ -101,9 +107,9 @@ export const DespesasView: React.FC<DespesasViewProps> = ({
     [ativas]
   );
 
-  // V-07: Evolução mensal de 12 meses (incluindo meses zerados)
+  // V-07: Evolução mensal de 12 meses (incluindo meses zerados) usando a data local como referência
   const evolucao12Meses = useMemo(
-    () => calcularEvolucaoDespesas12Meses(ativas, new Date().toISOString()).meses,
+    () => calcularEvolucaoDespesas12Meses(ativas, `${dataLocalYmd()}T12:00:00.000Z`).meses,
     [ativas]
   );
 
@@ -119,8 +125,8 @@ export const DespesasView: React.FC<DespesasViewProps> = ({
     setDescricao('');
     setTipo('FIXA');
     setCategoria('ALUGUEL');
-    setValor('');
-    setDataVencimento(new Date().toISOString().substring(0, 10));
+    setValor(undefined);
+    setDataVencimento(dataLocalYmd());
     setStatus('PENDENTE');
     setErroDescricao(null);
     setErroValor(null);
@@ -134,8 +140,12 @@ export const DespesasView: React.FC<DespesasViewProps> = ({
     setDescricao(d.descricao);
     setTipo(d.tipo || 'FIXA');
     setCategoria(d.categoria);
-    setValor(String(d.valor));
-    setDataVencimento(d.dataVencimento);
+    setValor(d.valor);
+    setDataVencimento(
+      /^\d{4}-\d{2}-\d{2}/.test(d.dataVencimento || '')
+        ? d.dataVencimento.substring(0, 10)
+        : dataLocalYmd()
+    );
     setStatus(d.status === 'PAGA' ? 'PAGA' : 'PENDENTE');
     setErroDescricao(null);
     setErroValor(null);
@@ -152,7 +162,7 @@ export const DespesasView: React.FC<DespesasViewProps> = ({
       return;
     }
 
-    const valNum = Number(valor.replace(',', '.'));
+    const valNum = Number(valor ?? 0);
     if (isNaN(valNum) || valNum <= 0) {
       setErroValor('Informe um valor positivo válido (maior que zero).');
       return;
@@ -175,14 +185,14 @@ export const DespesasView: React.FC<DespesasViewProps> = ({
           dataCompetencia: dataVencimento,
           dataVencimento,
           status,
-          dataPagamento: status === 'PAGA' ? new Date().toISOString().substring(0, 10) : undefined,
+          dataPagamento: status === 'PAGA' ? dataLocalYmd() : undefined,
           version: versaoAtual + 1,
         } as any);
       }
     } else {
       onSalvarDespesa({
         id: `d-${Date.now()}`,
-        empresaId: 'demo',
+        empresaId: '',
         descricao: descricao.trim(),
         tipo,
         categoria,
@@ -190,7 +200,7 @@ export const DespesasView: React.FC<DespesasViewProps> = ({
         dataCompetencia: dataVencimento,
         dataVencimento,
         status,
-        dataPagamento: status === 'PAGA' ? new Date().toISOString().substring(0, 10) : undefined,
+        dataPagamento: status === 'PAGA' ? dataLocalYmd() : undefined,
         createdAt: new Date().toISOString(),
         version: 1,
       } as any);
@@ -652,18 +662,25 @@ export const DespesasView: React.FC<DespesasViewProps> = ({
                   <label className="block text-xs font-bold text-[#1E293B] mb-1">
                     Valor (R$) *
                   </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={valor}
-                    onChange={(e) => setValor(e.target.value)}
-                    placeholder="0,00"
-                    className={`w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border text-sm focus:outline-none tabular-nums ${
+                  <div
+                    className={`flex items-stretch rounded-xl border overflow-hidden transition ${
                       erroValor
                         ? 'border-[#EF4444] bg-[#FEF2F2]'
-                        : 'border-[#CBD5E1] focus:border-[#0056B3]'
+                        : 'border-[#CBD5E1] bg-white focus-within:border-[#0056B3]'
                     }`}
-                  />
+                  >
+                    <span className="px-3 flex items-center justify-center bg-[#F1F5F9] border-r border-[#CBD5E1] text-xs font-extrabold text-[#0056B3] select-none">
+                      R$
+                    </span>
+                    <NumericInput
+                      allowEmpty
+                      min={0}
+                      value={valor}
+                      onChangeOptional={(val) => setValor(val)}
+                      placeholder="0,00"
+                      className="w-full px-3 py-2.5 min-h-[44px] text-sm font-bold text-[#1E293B] focus:outline-none tabular-nums bg-transparent"
+                    />
+                  </div>
                   {erroValor && (
                     <p className="text-xs text-[#B91C1C] font-semibold mt-1">{erroValor}</p>
                   )}
@@ -695,26 +712,6 @@ export const DespesasView: React.FC<DespesasViewProps> = ({
                   <option value="PAGA">Paga</option>
                 </select>
               </div>
-
-              {editandoId && (
-                <div className="pt-2 border-t border-[#EDF2F7]">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const atual = despesas.find((d) => d.id === editandoId);
-                      if (atual) {
-                        onSalvarDespesa({
-                          ...atual,
-                          version: ((atual as any).version || 1) + 1,
-                        } as any);
-                      }
-                    }}
-                    className="text-[11px] text-[#64748B] hover:text-[#0056B3] underline"
-                  >
-                    Simular alteração por outra pessoa (teste de conflito V-06)
-                  </button>
-                </div>
-              )}
 
               <div className="pt-4 flex items-center gap-3">
                 <button

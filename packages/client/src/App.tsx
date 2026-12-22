@@ -423,15 +423,12 @@ export default function App() {
   // Indicadores calculados com Decimal.js sobre os dados reais
   const relatorioIndicadores = useMemo(() => {
     const hoje = new Date();
-    const inicioMes = new Date(hoje.getUTCFullYear(), hoje.getUTCMonth(), 1).toISOString();
-    const fimMes = new Date(
-      hoje.getUTCFullYear(),
-      hoje.getUTCMonth() + 1,
-      0,
-      23,
-      59,
-      59
-    ).toISOString();
+    const ano = hoje.getFullYear();
+    const mes = hoje.getMonth();
+    const ultimoDiaMes = new Date(ano, mes + 1, 0).getDate();
+    const mesStr = String(mes + 1).padStart(2, '0');
+    const inicioMes = `${ano}-${mesStr}-01`;
+    const fimMes = `${ano}-${mesStr}-${String(ultimoDiaMes).padStart(2, '0')}`;
 
     const totalContasReceber = titulosReceber
       .filter((t) => t.status !== 'PAGO_TOTAL')

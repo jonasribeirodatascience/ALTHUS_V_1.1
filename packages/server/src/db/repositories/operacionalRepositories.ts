@@ -32,6 +32,19 @@ import {
 } from '../../security/crypto.js';
 import { withTenantContext } from '../supabase.js';
 
+function toIsoDateString(val: unknown): string {
+  if (!val) return '';
+  if (val instanceof Date) {
+    return Number.isNaN(val.getTime()) ? '' : val.toISOString().substring(0, 10);
+  }
+  const str = String(val).trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(str)) {
+    return str.substring(0, 10);
+  }
+  const parsed = new Date(str);
+  return Number.isNaN(parsed.getTime()) ? '' : parsed.toISOString().substring(0, 10);
+}
+
 function maskDoc(doc: string): string {
   const clean = cleanDocument(doc);
   if (clean.length === 11) return `***.${clean.slice(3, 6)}.${clean.slice(6, 9)}-**`;
@@ -246,7 +259,7 @@ export class ComprasRepository {
         fornecedorNome: r.fornecedor_nome,
         numeroNota: r.numero_nota || undefined,
         chaveNfe: r.chave_nfe || undefined,
-        dataCompra: String(r.data_compra).substring(0, 10),
+        dataCompra: toIsoDateString(r.data_compra),
         valorTotal: roundCurrency(Number(r.valor_total)),
         formaPagamento: r.forma_pagamento,
         status: r.status,
@@ -334,7 +347,7 @@ export class ComprasRepository {
         fornecedorNome: r.fornecedor_nome,
         numeroNota: r.numero_nota || undefined,
         chaveNfe: r.chave_nfe || undefined,
-        dataCompra: String(r.data_compra).substring(0, 10),
+        dataCompra: toIsoDateString(r.data_compra),
         valorTotal: roundCurrency(Number(r.valor_total)),
         formaPagamento: r.forma_pagamento,
         status: r.status,
@@ -372,7 +385,7 @@ export class CaixaRepository {
         empresaId: r.empresa_id,
         usuarioId: r.usuario_id,
         usuarioNome: r.usuario_nome,
-        dataFechamento: String(r.data_fechamento).substring(0, 10),
+        dataFechamento: toIsoDateString(r.data_fechamento),
         fundoTrocoInformado: roundCurrency(Number(r.fundo_troco_informado)),
         totalVendasDinheiro: roundCurrency(Number(r.total_vendas_dinheiro)),
         totalVendasPix: roundCurrency(Number(r.total_vendas_pix)),
@@ -571,7 +584,7 @@ export class TitulosReceberRepository {
 
       const hoje = new Date().toISOString().substring(0, 10);
       return rows.map((row: any) => {
-        const venc = String(row.data_vencimento).substring(0, 10);
+        const venc = toIsoDateString(row.data_vencimento);
         const saldo = roundCurrency(Number(row.saldo_restante));
         let status = row.status;
         if (saldo > 0 && status !== 'PAGO_TOTAL' && venc < hoje) {
@@ -586,7 +599,7 @@ export class TitulosReceberRepository {
           clienteTelefone: row.cliente_telefone || undefined,
           valorTotal: roundCurrency(Number(row.valor_total)),
           saldoRestante: saldo,
-          dataVenda: String(row.data_venda).substring(0, 10),
+          dataVenda: toIsoDateString(row.data_venda),
           dataVencimento: venc,
           status,
           historicoRecebimentos: (row.historico || []).map((h: any) => ({

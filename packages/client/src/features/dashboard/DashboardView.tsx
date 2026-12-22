@@ -534,7 +534,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="mt-2 pt-2 border-t border-[#EDF2F7] text-[11px] text-[#64748B]">
             {pontoEquilibrioValor > 0
               ? 'Vendas necessárias p/ empatar'
-              : 'Cadastre despesas fixas e vendas'}
+              : relatorioIndicadores.pontoEquilibrioMensal.motivoIndisponibilidade ||
+                'Cadastre despesas fixas e vendas'}
           </div>
         </div>
       </section>
