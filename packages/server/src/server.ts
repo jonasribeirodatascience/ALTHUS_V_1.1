@@ -1110,9 +1110,10 @@ server.post(
   async (request, reply) => {
     if (request.user.role !== 'DONO') return reply.status(403).send({ error: 'Acesso negado.' });
     try {
+      const { id: _ignoreId, ...dadosFornecedor } = (request.body as any) || {};
       const salvo = await FornecedoresRepository.salvar(
         request.user.empresaId,
-        request.body as any
+        dadosFornecedor
       );
       await AuditoriaRepository.registrar({
         empresaId: request.user.empresaId,
@@ -1191,10 +1192,11 @@ server.post(
   async (request, reply) => {
     if (request.user.role !== 'DONO') return reply.status(403).send({ error: 'Acesso negado.' });
     try {
+      const { id: _ignoreId, ...dadosCompra } = (request.body as any) || {};
       const salva = await ComprasRepository.salvar(
         request.user.empresaId,
         request.user.userId,
-        request.body as any
+        dadosCompra
       );
       return reply.status(201).send(salva);
     } catch (err: any) {
@@ -1245,10 +1247,11 @@ server.post(
   { preHandler: [authenticate, requireSubscriptionFeature('CLIENTES')] },
   async (request, reply) => {
     try {
+      const { id: _ignoreId, ...dadosCliente } = (request.body as any) || {};
       const salvo = await ClientesRepository.salvar(
         request.user.empresaId,
         request.user.userId,
-        request.body as any
+        dadosCliente
       );
       return reply.status(201).send(salvo);
     } catch (err: any) {

@@ -639,9 +639,10 @@ export default function App() {
                     clientes={clientes}
                     onCadastrarClienteRapido={async (novoCli) => {
                       try {
+                        const { id: _tempId, ...payloadSemId } = novoCli;
                         const salvo = await apiRequest<ClienteDTO>('/api/clientes', {
                           method: 'POST',
-                          body: novoCli,
+                          body: payloadSemId,
                         });
                         setClientes((prev) => [salvo, ...prev]);
                       } catch (err: any) {
@@ -813,11 +814,12 @@ export default function App() {
                     onSalvarCompra={async (compraSalva) => {
                       try {
                         const existe = compras.some((c) => c.id === compraSalva.id);
+                        const { id: _tempId, ...payloadSemId } = compraSalva;
                         const resp = await apiRequest<CompraDTO>(
                           existe ? `/api/compras/${compraSalva.id}` : '/api/compras',
                           {
                             method: existe ? 'PUT' : 'POST',
-                            body: compraSalva,
+                            body: existe ? compraSalva : payloadSemId,
                           }
                         );
                         setCompras((prev) =>
@@ -1018,11 +1020,12 @@ export default function App() {
                     onSalvarCliente={async (cliSalvo) => {
                       try {
                         const existe = clientes.some((c) => c.id === cliSalvo.id);
+                        const { id: _tempId, ...payloadSemId } = cliSalvo;
                         const resp = await apiRequest<ClienteDTO>(
                           existe ? `/api/clientes/${cliSalvo.id}` : '/api/clientes',
                           {
                             method: existe ? 'PUT' : 'POST',
-                            body: cliSalvo,
+                            body: existe ? cliSalvo : payloadSemId,
                           }
                         );
                         setClientes((prev) =>

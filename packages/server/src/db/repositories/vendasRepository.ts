@@ -11,6 +11,8 @@
 import { VendaDTO, roundCurrency, validarValorReceita } from '@althus/shared';
 import { withTenantContext } from '../supabase.js';
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export class VendasRepository {
   /**
    * Lista vendas da empresa respeitando RLS na fonte
@@ -111,6 +113,10 @@ export class VendasRepository {
     const valorLiquido = roundCurrency(venda.valorLiquido);
     const dataHoraVendaIso = venda.dataHoraVenda || new Date().toISOString();
     const deveBaixarEstoque = venda.baixarEstoque !== false;
+    const clienteIdValido =
+      typeof venda.clienteId === 'string' && UUID_REGEX.test(venda.clienteId.trim())
+        ? venda.clienteId.trim()
+        : null;
 
     return withTenantContext(
       empresaId,
@@ -131,7 +137,7 @@ export class VendasRepository {
           ) VALUES (
             ${empresaId},
             ${usuarioId},
-            ${venda.clienteId || null},
+            ${clienteIdValido},
             ${venda.origem || 'PDV_NATIVO'},
             ${venda.status || 'CONFIRMADA'},
             ${valorBruto},
@@ -242,7 +248,7 @@ export class VendasRepository {
             ) VALUES (
               ${vendaData.id},
               ${empresaId},
-              ${venda.clienteId || null},
+              ${clienteIdValido},
               ${venda.clienteNome || 'Cliente a Prazo'},
               ${venda.clienteTelefone || null},
               ${valorLiquido},

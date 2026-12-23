@@ -35,6 +35,12 @@ import {
 } from '../../security/crypto.js';
 import { withTenantContext } from '../supabase.js';
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isValidUuid(val?: string | null): val is string {
+  return typeof val === 'string' && UUID_REGEX.test(val.trim());
+}
+
 function toIsoDateString(val: unknown): string {
   if (!val) return '';
   if (val instanceof Date) {
@@ -138,7 +144,7 @@ export class ClientesRepository {
 
     return withTenantContext(empresaId, async (sql) => {
       let row: any;
-      if (input.id) {
+      if (isValidUuid(input.id)) {
         [row] = await sql`
           UPDATE clientes
           SET
@@ -362,7 +368,7 @@ export class FornecedoresRepository {
 
     return withTenantContext(empresaId, async (sql) => {
       let row: any;
-      if (input.id) {
+      if (isValidUuid(input.id)) {
         [row] = await sql`
           UPDATE fornecedores
           SET
@@ -520,7 +526,7 @@ export class ComprasRepository {
 
     return withTenantContext(empresaId, async (sql) => {
       let r: any;
-      if (input.id) {
+      if (isValidUuid(input.id)) {
         [r] = await sql`
           UPDATE compras
           SET
