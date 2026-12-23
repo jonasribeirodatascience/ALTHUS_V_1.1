@@ -387,23 +387,6 @@ export const ClientesView: React.FC<ClientesViewProps> = ({
                 />
               </div>
 
-              {editandoId && (
-                <div className="pt-2 border-t border-[#EDF2F7]">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const atual = clientes.find((c) => c.id === editandoId);
-                      if (atual) {
-                        onSalvarCliente({ ...atual, version: (atual.version || 1) + 1 });
-                      }
-                    }}
-                    className="text-[11px] text-[#64748B] hover:text-[#0056B3] underline"
-                  >
-                    Simular edição simultânea por outra pessoa (teste de conflito V-06)
-                  </button>
-                </div>
-              )}
-
               <div className="pt-4 flex items-center gap-3">
                 <button
                   type="button"
